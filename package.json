@@ -1,0 +1,10 @@
+{
+  "name": "takuba",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "dev": "pnpm --dir apps/web dev",
+    "build": "pnpm --dir apps/web build",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
