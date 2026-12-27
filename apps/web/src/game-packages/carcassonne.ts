@@ -29,10 +29,10 @@ const CARCASSONNE_TILE_POOL: string[] = [
 
 function buildMeepleSupply(): InitialPieceDef[] {
   const groups: Array<{ templateId: string; seatId: string; startX: number }> = [
-    { templateId: "meeple-red", seatId: "red", startX: -5.4 },
-    { templateId: "meeple-blue", seatId: "blue", startX: -2.2 },
-    { templateId: "meeple-yellow", seatId: "yellow", startX: 1.0 },
-    { templateId: "meeple-green", seatId: "green", startX: 4.2 },
+    { templateId: "meeple-red", seatId: "red", startX: -7.2 },
+    { templateId: "meeple-blue", seatId: "blue", startX: -3.2 },
+    { templateId: "meeple-yellow", seatId: "yellow", startX: 0.8 },
+    { templateId: "meeple-green", seatId: "green", startX: 4.8 },
   ];
 
   const pieces: InitialPieceDef[] = [];
@@ -42,7 +42,7 @@ function buildMeepleSupply(): InitialPieceDef[] {
       const row = Math.floor(i / 3);
       pieces.push({
         templateId: group.templateId,
-        position: [group.startX + col * 0.72, 0.39, 6.05 + row * 0.78],
+        position: [group.startX + col * 0.78, 0.39, 9.15 + row * 0.82],
         rotationY: 0,
         ownerSeatId: group.seatId,
         zone: "supply",
@@ -57,14 +57,14 @@ function buildMeepleSupply(): InitialPieceDef[] {
 export const CARCASSONNE_PACKAGE: GamePackage = {
   id: "carcassonne",
   name: "カルカソンヌ系",
-  tableSize: [24, 16],
+  tableSize: [34, 24],
   boardTexture: "textures/board-mat.svg",
   dice: { count: 1, sides: 6 },
   seats: [
-    { id: "red", name: "赤席", color: "#d94f3d", handCenter: [-4.5, 0.02, 6.4], handRotationY: 0 },
-    { id: "blue", name: "青席", color: "#3b82f6", handCenter: [-1.5, 0.02, 6.4], handRotationY: 0 },
-    { id: "yellow", name: "黄席", color: "#eab308", handCenter: [1.5, 0.02, 6.4], handRotationY: 0 },
-    { id: "green", name: "緑席", color: "#10b981", handCenter: [4.5, 0.02, 6.4], handRotationY: 0 },
+    { id: "red", name: "赤席", color: "#d94f3d", handCenter: [-6.4, 0.02, 10.2], handRotationY: 0 },
+    { id: "blue", name: "青席", color: "#3b82f6", handCenter: [-2.4, 0.02, 10.2], handRotationY: 0 },
+    { id: "yellow", name: "黄席", color: "#eab308", handCenter: [1.6, 0.02, 10.2], handRotationY: 0 },
+    { id: "green", name: "緑席", color: "#10b981", handCenter: [5.6, 0.02, 10.2], handRotationY: 0 },
   ],
   snapSystems: [
     {
@@ -195,11 +195,11 @@ export const CARCASSONNE_PACKAGE: GamePackage = {
     {
       id: "carcassonne-blind-tray",
       label: "タイル箱（蓋トレイ）",
-      position: [9.2, 0, -0.4],
+      position: [13.5, 0, -0.5],
       cardTemplateIds: CARCASSONNE_TILE_POOL,
       drawMode: "as_ghost",
       displayMode: "blind_tray",
-      traySize: [4.4, 11.0],
+      traySize: [4.8, 12.6],
       backTexture: "textures/tile-back.svg",
     },
   ],

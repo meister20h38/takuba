@@ -1,7 +1,5 @@
 import type { GamePackage, InitialPieceDef, SnapNodeDef } from "@takuba/shared";
 
-const STEP = 1.15;
-
 const COLORS = {
   red: "#d94f3d",
   blue: "#3b82f6",
@@ -10,68 +8,76 @@ const COLORS = {
   track: "#e7dec8",
 } as const;
 
+type ColorKey = "red" | "blue" | "yellow" | "green";
+
+/**
+ * Generates a spacious cross-shaped Ludo board where each color's goal lane
+ * terminates cleanly in its own dedicated 4-slot finish pocket (no shared center node).
+ */
 function buildLudoNodes(): {
   nodes: SnapNodeDef[];
   paths: string[][];
-  homeNodesByColor: Record<"red" | "blue" | "yellow" | "green", SnapNodeDef[]>;
+  homeNodesByColor: Record<ColorKey, SnapNodeDef[]>;
 } {
   const nodes: SnapNodeDef[] = [];
 
-  // 40-node clockwise outer cross loop (grid coords in [-5..5])
+  // Arm coordinate positions: inner edge at 1.9, outer edge at 6.3 (5 steps of 1.1)
+  const C = [1.9, 3.0, 4.1, 5.2, 6.3] as const;
+
   const loopCoords: Array<{
-    gx: number;
-    gz: number;
+    x: number;
+    z: number;
     color?: string;
     kind?: SnapNodeDef["kind"];
   }> = [
-    // Red start & bottom-left going up
-    { gx: -1, gz: 5, color: COLORS.red, kind: "start" },
-    { gx: -1, gz: 4 },
-    { gx: -1, gz: 3 },
-    { gx: -1, gz: 2 },
-    { gx: -1, gz: 1 },
-    // Left arm bottom going left -> top -> right
-    { gx: -2, gz: 1 },
-    { gx: -3, gz: 1 },
-    { gx: -4, gz: 1 },
-    { gx: -5, gz: 1 },
-    { gx: -5, gz: 0, color: COLORS.blue, kind: "safe" },
-    // Blue start & left arm top going right
-    { gx: -5, gz: -1, color: COLORS.blue, kind: "start" },
-    { gx: -4, gz: -1 },
-    { gx: -3, gz: -1 },
-    { gx: -2, gz: -1 },
-    { gx: -1, gz: -1 },
-    // Top arm left going up -> right -> down
-    { gx: -1, gz: -2 },
-    { gx: -1, gz: -3 },
-    { gx: -1, gz: -4 },
-    { gx: -1, gz: -5 },
-    { gx: 0, gz: -5, color: COLORS.yellow, kind: "safe" },
-    // Yellow start & top arm right going down
-    { gx: 1, gz: -5, color: COLORS.yellow, kind: "start" },
-    { gx: 1, gz: -4 },
-    { gx: 1, gz: -3 },
-    { gx: 1, gz: -2 },
-    { gx: 1, gz: -1 },
-    // Right arm top going right -> down -> left
-    { gx: 2, gz: -1 },
-    { gx: 3, gz: -1 },
-    { gx: 4, gz: -1 },
-    { gx: 5, gz: -1 },
-    { gx: 5, gz: 0, color: COLORS.green, kind: "safe" },
-    // Green start & right arm bottom going left
-    { gx: 5, gz: 1, color: COLORS.green, kind: "start" },
-    { gx: 4, gz: 1 },
-    { gx: 3, gz: 1 },
-    { gx: 2, gz: 1 },
-    { gx: 1, gz: 1 },
-    // Bottom arm right going down -> left
-    { gx: 1, gz: 2 },
-    { gx: 1, gz: 3 },
-    { gx: 1, gz: 4 },
-    { gx: 1, gz: 5 },
-    { gx: 0, gz: 5, color: COLORS.red, kind: "safe" },
+    // Red arm (bottom, +Z) left lane heading up toward center
+    { x: -C[0], z: C[4], color: COLORS.red, kind: "start" },
+    { x: -C[0], z: C[3] },
+    { x: -C[0], z: C[2] },
+    { x: -C[0], z: C[1] },
+    { x: -C[0], z: C[0] },
+    // Blue arm (left, -X) bottom lane heading left -> end -> top lane
+    { x: -C[1], z: C[0] },
+    { x: -C[2], z: C[0] },
+    { x: -C[3], z: C[0] },
+    { x: -C[4], z: C[0] },
+    { x: -C[4], z: 0, color: COLORS.blue, kind: "safe" },
+    // Blue start & top lane heading right
+    { x: -C[4], z: -C[0], color: COLORS.blue, kind: "start" },
+    { x: -C[3], z: -C[0] },
+    { x: -C[2], z: -C[0] },
+    { x: -C[1], z: -C[0] },
+    { x: -C[0], z: -C[0] },
+    // Yellow arm (top, -Z) left lane heading up -> end -> right lane
+    { x: -C[0], z: -C[1] },
+    { x: -C[0], z: -C[2] },
+    { x: -C[0], z: -C[3] },
+    { x: -C[0], z: -C[4] },
+    { x: 0, z: -C[4], color: COLORS.yellow, kind: "safe" },
+    // Yellow start & right lane heading down
+    { x: C[0], z: -C[4], color: COLORS.yellow, kind: "start" },
+    { x: C[0], z: -C[3] },
+    { x: C[0], z: -C[2] },
+    { x: C[0], z: -C[1] },
+    { x: C[0], z: -C[0] },
+    // Green arm (right, +X) top lane heading right -> end -> bottom lane
+    { x: C[1], z: -C[0] },
+    { x: C[2], z: -C[0] },
+    { x: C[3], z: -C[0] },
+    { x: C[4], z: -C[0] },
+    { x: C[4], z: 0, color: COLORS.green, kind: "safe" },
+    // Green start & bottom lane heading left
+    { x: C[4], z: C[0], color: COLORS.green, kind: "start" },
+    { x: C[3], z: C[0] },
+    { x: C[2], z: C[0] },
+    { x: C[1], z: C[0] },
+    { x: C[0], z: C[0] },
+    // Red arm (bottom, +Z) right lane heading down -> end
+    { x: C[0], z: C[1] },
+    { x: C[0], z: C[2] },
+    { x: C[0], z: C[3] },
+    { x: C[0], z: C[4] },
+    { x: 0, z: C[4], color: COLORS.red, kind: "safe" },
   ];
 
   const loopIds: string[] = [];
@@ -80,117 +86,148 @@ function buildLudoNodes(): {
     loopIds.push(id);
     nodes.push({
       id,
-      x: pt.gx * STEP,
-      z: pt.gz * STEP,
+      x: pt.x,
+      z: pt.z,
       color: pt.color ?? COLORS.track,
       kind: pt.kind ?? "track",
     });
   });
 
-  // Goal lanes (4 steps per color toward the center)
-  const goalConfigs: Array<{
-    key: "red" | "blue" | "yellow" | "green";
+  const paths: string[][] = [[...loopIds, loopIds[0]]];
+
+  // Goal lanes (3 lane steps + dedicated 4-slot color finish pocket per color)
+  // Pocket slots sit cleanly inside each color's central quadrant with no straight-through path.
+  const goalSpecs: Array<{
+    key: ColorKey;
     entryTrackId: string;
-    coords: Array<[number, number]>;
+    laneCoords: Array<[number, number]>;
+    pocketSlots: Array<[number, number]>;
   }> = [
     {
       key: "red",
       entryTrackId: "track-39",
-      coords: [
-        [0, 4],
-        [0, 3],
-        [0, 2],
-        [0, 1],
+      laneCoords: [
+        [0, C[3]],
+        [0, C[2]],
+        [0, C[1]],
+      ],
+      pocketSlots: [
+        [-0.45, 1.95],
+        [0.45, 1.95],
+        [-0.45, 1.12],
+        [0.45, 1.12],
       ],
     },
     {
       key: "blue",
       entryTrackId: "track-9",
-      coords: [
-        [-4, 0],
-        [-3, 0],
-        [-2, 0],
-        [-1, 0],
+      laneCoords: [
+        [-C[3], 0],
+        [-C[2], 0],
+        [-C[1], 0],
+      ],
+      pocketSlots: [
+        [-1.95, -0.45],
+        [-1.95, 0.45],
+        [-1.12, -0.45],
+        [-1.12, 0.45],
       ],
     },
     {
       key: "yellow",
       entryTrackId: "track-19",
-      coords: [
-        [0, -4],
-        [0, -3],
-        [0, -2],
-        [0, -1],
+      laneCoords: [
+        [0, -C[3]],
+        [0, -C[2]],
+        [0, -C[1]],
+      ],
+      pocketSlots: [
+        [-0.45, -1.95],
+        [0.45, -1.95],
+        [-0.45, -1.12],
+        [0.45, -1.12],
       ],
     },
     {
       key: "green",
       entryTrackId: "track-29",
-      coords: [
-        [4, 0],
-        [3, 0],
-        [2, 0],
-        [1, 0],
+      laneCoords: [
+        [C[3], 0],
+        [C[2], 0],
+        [C[1], 0],
+      ],
+      pocketSlots: [
+        [1.95, -0.45],
+        [1.95, 0.45],
+        [1.12, -0.45],
+        [1.12, 0.45],
       ],
     },
   ];
 
-  const paths: string[][] = [[...loopIds, loopIds[0]]];
-
-  for (const cfg of goalConfigs) {
-    const laneIds: string[] = [cfg.entryTrackId];
-    cfg.coords.forEach(([gx, gz], idx) => {
-      const id = `goal-${cfg.key}-${idx}`;
+  for (const spec of goalSpecs) {
+    const laneIds: string[] = [spec.entryTrackId];
+    spec.laneCoords.forEach(([x, z], idx) => {
+      const id = `goal-${spec.key}-lane-${idx}`;
       laneIds.push(id);
       nodes.push({
         id,
-        x: gx * STEP,
-        z: gz * STEP,
-        color: COLORS[cfg.key],
+        x,
+        z,
+        color: COLORS[spec.key],
         kind: "goal",
       });
     });
+    // Goal guide line terminates at the last lane step (never crosses the center)
     paths.push(laneIds);
+
+    const lastLaneId = laneIds[laneIds.length - 1];
+    const pocketIds: string[] = [];
+    spec.pocketSlots.forEach(([x, z], idx) => {
+      const id = `finish-${spec.key}-${idx}`;
+      pocketIds.push(id);
+      nodes.push({
+        id,
+        x,
+        z,
+        color: COLORS[spec.key],
+        kind: "goal",
+      });
+    });
+
+    // Draw short subtle pocket boundary loop so each color's 4-slot finish pocket reads clearly
+    paths.push([lastLaneId, pocketIds[0], pocketIds[2], pocketIds[3], pocketIds[1], lastLaneId]);
   }
 
-  // Center goal finish node (optional resting spot for finished pawns)
-  nodes.push({
-    id: "goal-center",
-    x: 0,
-    z: 0,
-    color: "#f59e0b",
-    kind: "goal",
-  });
-
-  // 4x4 Home yard waiting nodes in each corner of the cross
-  const homeCoords: Record<"red" | "blue" | "yellow" | "green", Array<[number, number]>> = {
+  // 4x4 Home yard waiting nodes in each outer corner
+  const homeCoords: Record<ColorKey, Array<[number, number]>> = {
     red: [
+      [-5.5, 5.5],
+      [-4.2, 5.5],
+      [-5.5, 4.2],
       [-4.2, 4.2],
-      [-3.1, 4.2],
-      [-4.2, 3.1],
-      [-3.1, 3.1],
     ],
     blue: [
+      [-5.5, -5.5],
+      [-4.2, -5.5],
+      [-5.5, -4.2],
       [-4.2, -4.2],
-      [-3.1, -4.2],
-      [-4.2, -3.1],
-      [-3.1, -3.1],
     ],
     yellow: [
-      [3.1, -4.2],
+      [4.2, -5.5],
+      [5.5, -5.5],
       [4.2, -4.2],
-      [3.1, -3.1],
-      [4.2, -3.1],
+      [5.5, -4.2],
     ],
     green: [
-      [3.1, 3.1],
-      [4.2, 3.1],
-      [3.1, 4.2],
       [4.2, 4.2],
+      [5.5, 4.2],
+      [4.2, 5.5],
+      [5.5, 5.5],
     ],
   };
 
-  const homeNodesByColor: Record<"red" | "blue" | "yellow" | "green", SnapNodeDef[]> = {
+  const homeNodesByColor: Record<ColorKey, SnapNodeDef[]> = {
     red: [],
     blue: [],
     yellow: [],
@@ -198,11 +235,11 @@ function buildLudoNodes(): {
   };
 
   (["red", "blue", "yellow", "green"] as const).forEach((colorKey) => {
-    homeCoords[colorKey].forEach(([gx, gz], idx) => {
+    homeCoords[colorKey].forEach(([x, z], idx) => {
       const node: SnapNodeDef = {
         id: `home-${colorKey}-${idx}`,
-        x: gx * STEP,
-        z: gz * STEP,
+        x,
+        z,
         color: COLORS[colorKey],
         kind: "home",
       };
@@ -233,21 +270,21 @@ const LUDO_INITIAL_PIECES: InitialPieceDef[] = (
 export const LUDO_PACKAGE: GamePackage = {
   id: "ludo",
   name: "ルドー系",
-  tableSize: [24, 16],
+  tableSize: [28, 20],
   boardTexture: "textures/board-mat.svg",
   dice: { count: 1, sides: 6 },
   seats: [
-    { id: "red", name: "赤席", color: COLORS.red, handCenter: [-5.5, 0.02, 6.2], handRotationY: 0 },
-    { id: "blue", name: "青席", color: COLORS.blue, handCenter: [-5.5, 0.02, -6.2], handRotationY: Math.PI },
-    { id: "yellow", name: "黄席", color: COLORS.yellow, handCenter: [5.5, 0.02, -6.2], handRotationY: Math.PI },
-    { id: "green", name: "緑席", color: COLORS.green, handCenter: [5.5, 0.02, 6.2], handRotationY: 0 },
+    { id: "red", name: "赤席", color: COLORS.red, handCenter: [-6.0, 0.02, 8.2], handRotationY: 0 },
+    { id: "blue", name: "青席", color: COLORS.blue, handCenter: [-6.0, 0.02, -8.2], handRotationY: Math.PI },
+    { id: "yellow", name: "黄席", color: COLORS.yellow, handCenter: [6.0, 0.02, -8.2], handRotationY: Math.PI },
+    { id: "green", name: "緑席", color: COLORS.green, handCenter: [6.0, 0.02, 8.2], handRotationY: 0 },
   ],
   snapSystems: [
     {
       id: "ludo-track-nodes",
       type: "node_list",
       nodes: LUDO_NODES,
-      snapRadius: 0.56,
+      snapRadius: 0.52,
       paths: LUDO_PATHS,
     },
   ],

@@ -3,6 +3,8 @@ import { assetUrl } from "../../lib/assetUrl";
 
 export function TopBar() {
   const pkgName = useTableStore((s) => s.pkg.name);
+  const seats = useTableStore((s) => s.pkg.seats);
+  const viewerSeatId = useTableStore((s) => s.viewerSeatId);
   const canUndo = useTableStore((s) => s.past.length > 0);
   const canRedo = useTableStore((s) => s.future.length > 0);
   const undoCount = useTableStore((s) => s.past.length);
@@ -11,6 +13,7 @@ export function TopBar() {
   const diceCount = useTableStore((s) => s.diceCount);
   const diceRolling = useTableStore((s) => s.diceRolling);
   const diceValues = useTableStore((s) => s.diceValues);
+  const rightPanelOpen = useTableStore((s) => s.rightPanelOpen);
 
   const undo = useTableStore((s) => s.undo);
   const redo = useTableStore((s) => s.redo);
@@ -19,14 +22,17 @@ export function TopBar() {
   const setDiceCount = useTableStore((s) => s.setDiceCount);
   const triggerDiceRoll = useTableStore((s) => s.triggerDiceRoll);
   const setGameSwitcherOpen = useTableStore((s) => s.setGameSwitcherOpen);
+  const setViewerSeatId = useTableStore((s) => s.setViewerSeatId);
+  const toggleRightPanel = useTableStore((s) => s.toggleRightPanel);
 
   const isUnlockEffective = unlockMode || altPressed;
   const diceSum = diceValues.reduce((acc, v) => acc + v, 0);
+  const activeSeat = seats.find((s) => s.id === viewerSeatId) ?? null;
 
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-      {/* Left: Brand, Active Game Name & Game Switcher */}
-      <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-stone-700/70 bg-stone-900/85 px-3 py-1.5 shadow-lg backdrop-blur-md">
+      {/* Left: Brand, Active Game Name, Game Switcher, and Phase 3 Local Viewer Seat Switcher */}
+      <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-stone-700/70 bg-stone-900/85 px-3 py-1.5 shadow-lg backdrop-blur-md">
         <img
           src={assetUrl("favicon.svg")}
           alt="Takuba"
@@ -43,9 +49,37 @@ export function TopBar() {
         >
           ゲーム切替 ▾
         </button>
+
+        {seats.length > 0 && (
+          <>
+            <div className="mx-0.5 h-4 w-px bg-stone-700" />
+            <label className="flex items-center gap-1.5 text-xs text-stone-300">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-full border border-white/30"
+                style={{ backgroundColor: activeSeat?.color ?? "#78716c" }}
+              />
+              <span className="hidden sm:inline text-[11px] text-stone-400">視点:</span>
+              <select
+                value={viewerSeatId ?? "__spectator__"}
+                onChange={(e) =>
+                  setViewerSeatId(e.target.value === "__spectator__" ? null : e.target.value)
+                }
+                aria-label="視点席切替（ローカル検証用）"
+                className="rounded-lg border border-stone-700 bg-stone-800 px-2 py-0.5 text-xs font-medium text-stone-100 outline-none focus:border-amber-400"
+              >
+                {seats.map((seat) => (
+                  <option key={seat.id} value={seat.id}>
+                    {seat.name}
+                  </option>
+                ))}
+                <option value="__spectator__">観戦席（非公開確認）</option>
+              </select>
+            </label>
+          </>
+        )}
       </div>
 
-      {/* Right: Undo/Redo, Lock Override, Physical Dice Controls, Camera Reset */}
+      {/* Right: Undo/Redo, Lock Override, Physical Dice Controls, Camera Reset, Right Panel */}
       <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-stone-700/70 bg-stone-900/85 p-1.5 shadow-lg backdrop-blur-md">
         <button
           type="button"
@@ -71,7 +105,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={toggleUnlockMode}
-          title="確定ロック済みタイルを一時的に移動可能にします（Alt押下中でも有効）"
+          title="確定ロック済みパーツを一時的に移動可能にします（Alt押下中でも有効）"
           className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
             isUnlockEffective
               ? "bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/60"
@@ -135,7 +169,20 @@ export function TopBar() {
           title="初期俯瞰カメラへ戻す (V)"
           className="rounded-lg px-2.5 py-1 text-xs font-medium text-stone-200 transition hover:bg-stone-700/80"
         >
-          ⌖ 視点リセット (V)
+          ⌖ 視点 (V)
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleRightPanel}
+          title="ハウスルール・スコアメモ・ブランク発行パネルを開閉"
+          className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            rightPanelOpen
+              ? "bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/60"
+              : "text-stone-200 hover:bg-stone-700/80"
+          }`}
+        >
+          ☰ パネル
         </button>
       </div>
     </header>

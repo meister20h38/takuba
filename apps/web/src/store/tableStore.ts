@@ -7,6 +7,9 @@ import {
   type DeckTraySlot,
   type GamePackage,
   type PieceState,
+  type PieceTemplate,
+  type ScoreEntry,
+  type SeatDef,
   type Vec3,
 } from "@takuba/shared";
 import { DEFAULT_GAME_PACKAGE } from "../game-packages";
@@ -14,7 +17,49 @@ import { LAYER_Y } from "../components/scene/sceneLayers";
 import { preloadPackageTextures } from "../lib/preloadTextures";
 
 const MAX_HISTORY = 50;
-const LOCAL_PLAYER_ID = "local-player";
+const MAX_LOGS = 30;
+
+export const UNIVERSAL_BLANK_TEMPLATES: Record<string, PieceTemplate> = {
+  "blank-card": {
+    id: "blank-card",
+    kind: "card",
+    label: "白紙カード",
+    mesh: "card",
+    size: [1.18, 0.04, 1.62],
+    color: "#f5f5f4",
+    backTexture: "textures/card-back.svg",
+    rotateStepDeg: 90,
+    autoLockOnCommit: false,
+    allowToggleVisibility: true,
+  },
+  "blank-token": {
+    id: "blank-token",
+    kind: "token",
+    label: "白紙チップ",
+    mesh: "cylinder",
+    size: [0.96, 0.14, 0.96],
+    color: "#f59e0b",
+    rotateStepDeg: 0,
+    autoLockOnCommit: false,
+  },
+  "blank-piece": {
+    id: "blank-piece",
+    kind: "piece",
+    label: "白紙駒",
+    mesh: "cone",
+    size: [0.54, 0.86, 0.54],
+    color: "#ec4899",
+    rotateStepDeg: 45,
+    autoLockOnCommit: false,
+  },
+};
+
+export function resolvePieceTemplate(
+  pkg: GamePackage,
+  templateId: string,
+): PieceTemplate | undefined {
+  return pkg.templates[templateId] ?? UNIVERSAL_BLANK_TEMPLATES[templateId];
+}
 
 export interface ModifierKeys {
   shift: boolean;
@@ -27,17 +72,33 @@ export interface SnapPreview {
   z: number;
   snapped: boolean;
   targetKind?: string;
+  rotationY?: number;
 }
+
+export interface ActionLogEntry {
+  id: number;
+  text: string;
+  time: string;
+}
+
+export type BlankPieceShape = "card" | "token" | "piece";
 
 interface HistorySnapshot {
   pieces: Record<string, PieceState>;
   decks: Record<string, DeckState>;
+  scores: ScoreEntry[];
 }
 
 interface TableStoreState {
   pkg: GamePackage;
   pieces: Record<string, PieceState>;
   decks: Record<string, DeckState>;
+  scores: ScoreEntry[];
+  actionLog: ActionLogEntry[];
+
+  /** Phase 3 local debug viewer seat (`null` = Spectator) */
+  viewerSeatId: string | null;
+
   selectedPieceId: string | null;
   draggingPieceId: string | null;
   dragOriginSnapshot: HistorySnapshot | null;
@@ -49,6 +110,8 @@ interface TableStoreState {
   cameraResetTick: number;
   pieceSeq: number;
   slotSeq: number;
+  scoreSeq: number;
+  logSeq: number;
   past: HistorySnapshot[];
   future: HistorySnapshot[];
   statusMessage: string | null;
@@ -59,8 +122,9 @@ interface TableStoreState {
   diceRolling: boolean;
   diceValues: number[];
 
-  // Phase 2: Game switcher modal
+  // Modals & Panels
   gameSwitcherOpen: boolean;
+  rightPanelOpen: boolean;
 
   canInteractWithPiece: (pieceId: string) => boolean;
   getActiveGhostId: () => string | null;
@@ -75,6 +139,24 @@ interface TableStoreState {
   shuffleDeck: (deckId: string) => void;
   commitGhost: (pieceId?: string) => void;
   cancelGhost: (pieceId?: string) => void;
+  toggleGhostShare: (pieceId?: string) => void;
+
+  // Phase 3: Card visibility & seat view switching
+  toggleCardFace: (pieceId?: string) => void;
+  setViewerSeatId: (seatId: string | null) => void;
+
+  // Phase 3: House rules (blank pieces & free score memo)
+  spawnBlankPiece: (params: {
+    shape: BlankPieceShape;
+    color: string;
+    label: string;
+  }) => void;
+  addScoreEntry: (label: string, color?: string) => void;
+  adjustScore: (scoreId: string, delta: number) => void;
+  setScoreValue: (scoreId: string, value: number) => void;
+  removeScoreEntry: (scoreId: string) => void;
+  resetScores: () => void;
+  toggleRightPanel: () => void;
 
   setDiceCount: (count: 1 | 2) => void;
   triggerDiceRoll: () => void;
@@ -89,6 +171,20 @@ interface TableStoreState {
 
   undo: () => void;
   redo: () => void;
+}
+
+function nowTimeString(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+function appendLog(
+  logs: ActionLogEntry[],
+  seq: number,
+  text: string,
+): { logs: ActionLogEntry[]; nextSeq: number } {
+  const next = [{ id: seq, text, time: nowTimeString() }, ...logs].slice(0, MAX_LOGS);
+  return { logs: next, nextSeq: seq + 1 };
 }
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -114,22 +210,21 @@ function generateTraySlots(
   const cols = tw >= 3.4 ? 2 : 1;
   const rows = Math.max(1, Math.ceil(count / cols));
 
-  // Build jittered cell anchors, then shuffle their stacking order so tiles look naturally scattered.
   const anchors: Array<{ x: number; z: number; rotationY: number }> = [];
   for (let i = 0; i < count; i++) {
     const col = i % cols;
     const row = Math.floor(i / cols);
     const baseX =
       cols === 1 ? 0 : -halfW * 0.72 + (col / (cols - 1)) * (halfW * 1.44);
-    const baseZ =
-      rows === 1 ? 0 : -halfD + (row / (rows - 1)) * (halfD * 2);
+    const baseZ = rows === 1 ? 0 : -halfD + (row / (rows - 1)) * (halfD * 2);
 
     const jitterX = (Math.random() - 0.5) * Math.min(0.85, halfW * 0.9);
-    const jitterZ = (Math.random() - 0.5) * Math.min(0.85, (halfD * 2) / Math.max(2, rows));
+    const jitterZ =
+      (Math.random() - 0.5) * Math.min(0.85, (halfD * 2) / Math.max(2, rows));
 
     const x = Math.max(-halfW, Math.min(halfW, baseX + jitterX));
     const z = Math.max(-halfD, Math.min(halfD, baseZ + jitterZ));
-    const rotationY = (Math.random() - 0.5) * 0.52; // ~ +/- 15 deg
+    const rotationY = (Math.random() - 0.5) * 0.52;
 
     anchors.push({ x, z, rotationY });
   }
@@ -183,6 +278,86 @@ function buildInitialDecks(
   return { decks, nextSlotSeq: slotSeq };
 }
 
+function buildInitialScores(pkg: GamePackage): ScoreEntry[] {
+  return pkg.seats.map((seat) => ({
+    id: `score-${seat.id}`,
+    label: seat.name,
+    color: seat.color,
+    value: 0,
+  }));
+}
+
+/**
+ * Arranges all cards belonging to a given seat (`zone === "hand"`) cleanly in a row
+ * across that seat's 3D hand area with tiny Y increments to avoid Z-fighting.
+ */
+function layoutHandCardsForSeat(
+  pieces: Record<string, PieceState>,
+  pkg: GamePackage,
+  seat: SeatDef,
+): Record<string, PieceState> {
+  const handCards = Object.values(pieces).filter(
+    (p) => p.zone === "hand" && p.ownerSeatId === seat.id && p.ghost === null,
+  );
+  if (handCards.length === 0) return pieces;
+
+  const next = { ...pieces };
+  const maxSpan = 6.2;
+  const step =
+    handCards.length <= 1 ? 0 : Math.min(1.28, maxSpan / (handCards.length - 1));
+  const cos = Math.cos(seat.handRotationY);
+  const sin = Math.sin(seat.handRotationY);
+
+  handCards.forEach((card, idx) => {
+    const tpl = resolvePieceTemplate(pkg, card.templateId);
+    const halfH = tpl ? tpl.size[1] / 2 : 0.02;
+    const localX = (idx - (handCards.length - 1) / 2) * step;
+    // Rotate localX along seat's local +X axis: (cos, -sin) in Three.js Y-up
+    const wx = seat.handCenter[0] + localX * cos;
+    const wz = seat.handCenter[2] - localX * sin;
+    const wy = LAYER_Y.PIECE_SURFACE + halfH + idx * 0.004;
+
+    next[card.id] = {
+      ...card,
+      position: [wx, wy, wz],
+      rotationY: seat.handRotationY,
+    };
+  });
+
+  return next;
+}
+
+function layoutAllHands(
+  pieces: Record<string, PieceState>,
+  pkg: GamePackage,
+): Record<string, PieceState> {
+  let result = pieces;
+  for (const seat of pkg.seats) {
+    result = layoutHandCardsForSeat(result, pkg, seat);
+  }
+  return result;
+}
+
+function findHandSeatAtPosition(
+  x: number,
+  z: number,
+  seats: SeatDef[],
+): SeatDef | null {
+  for (const seat of seats) {
+    const dx = x - seat.handCenter[0];
+    const dz = z - seat.handCenter[2];
+    const cos = Math.cos(-seat.handRotationY);
+    const sin = Math.sin(-seat.handRotationY);
+    const localX = dx * cos + dz * sin;
+    const localZ = -dx * sin + dz * cos;
+    // Match 3D hand mat footprint (8.0 x 2.6)
+    if (Math.abs(localX) <= 4.1 && Math.abs(localZ) <= 1.45) {
+      return seat;
+    }
+  }
+  return null;
+}
+
 function clonePiece(piece: PieceState): PieceState {
   return {
     ...piece,
@@ -227,13 +402,19 @@ function cloneDecks(decks: Record<string, DeckState>): Record<string, DeckState>
   return result;
 }
 
+function cloneScores(scores: ScoreEntry[]): ScoreEntry[] {
+  return scores.map((s) => ({ ...s }));
+}
+
 function createSnapshot(
   pieces: Record<string, PieceState>,
   decks: Record<string, DeckState>,
+  scores: ScoreEntry[],
 ): HistorySnapshot {
   return {
     pieces: clonePieces(pieces),
     decks: cloneDecks(decks),
+    scores: cloneScores(scores),
   };
 }
 
@@ -241,7 +422,10 @@ function pushHistory(
   past: HistorySnapshot[],
   snapshot: HistorySnapshot,
 ): HistorySnapshot[] {
-  const next = [...past, createSnapshot(snapshot.pieces, snapshot.decks)];
+  const next = [
+    ...past,
+    createSnapshot(snapshot.pieces, snapshot.decks, snapshot.scores),
+  ];
   if (next.length > MAX_HISTORY) {
     return next.slice(next.length - MAX_HISTORY);
   }
@@ -252,7 +436,7 @@ function buildInitialPieces(pkg: GamePackage): Record<string, PieceState> {
   const pieces: Record<string, PieceState> = {};
   pkg.initialPieces.forEach((init, index) => {
     const id = `piece-${index + 1}`;
-    const tpl = pkg.templates[init.templateId];
+    const tpl = resolvePieceTemplate(pkg, init.templateId);
     const baseY = LAYER_Y.PIECE_SURFACE + (tpl ? tpl.size[1] / 2 : init.position[1]);
     pieces[id] = {
       id,
@@ -267,7 +451,7 @@ function buildInitialPieces(pkg: GamePackage): Record<string, PieceState> {
       ghost: null,
     };
   });
-  return pieces;
+  return layoutAllHands(pieces, pkg);
 }
 
 function clampToTable(x: number, z: number, tableSize: [number, number]): [number, number] {
@@ -320,7 +504,11 @@ function snapshotsEqual(a: HistorySnapshot, b: HistorySnapshot): boolean {
     if (
       pa.templateId !== pb.templateId ||
       pa.locked !== pb.locked ||
+      pa.faceUp !== pb.faceUp ||
       pa.zone !== pb.zone ||
+      pa.ownerSeatId !== pb.ownerSeatId ||
+      pa.customLabel !== pb.customLabel ||
+      pa.customColor !== pb.customColor ||
       Math.abs(pa.rotationY - pb.rotationY) > 1e-5 ||
       Math.abs(pa.position[0] - pb.position[0]) > 1e-5 ||
       Math.abs(pa.position[1] - pb.position[1]) > 1e-5 ||
@@ -343,6 +531,17 @@ function snapshotsEqual(a: HistorySnapshot, b: HistorySnapshot): boolean {
       if (da.cardTemplateIds[i] !== db.cardTemplateIds[i]) return false;
     }
   }
+
+  if (a.scores.length !== b.scores.length) return false;
+  for (let i = 0; i < a.scores.length; i++) {
+    if (
+      a.scores[i].id !== b.scores[i].id ||
+      a.scores[i].label !== b.scores[i].label ||
+      a.scores[i].value !== b.scores[i].value
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -351,11 +550,22 @@ const { decks: initialDecks, nextSlotSeq: initialSlotSeq } = buildInitialDecks(
   DEFAULT_GAME_PACKAGE.decks,
   1,
 );
+const initialScores = buildInitialScores(DEFAULT_GAME_PACKAGE);
 
 export const useTableStore = create<TableStoreState>((set, get) => ({
   pkg: DEFAULT_GAME_PACKAGE,
   pieces: initialPieces,
   decks: initialDecks,
+  scores: initialScores,
+  actionLog: [
+    {
+      id: 1,
+      text: `「${DEFAULT_GAME_PACKAGE.name}」を開きました`,
+      time: nowTimeString(),
+    },
+  ],
+  viewerSeatId: DEFAULT_GAME_PACKAGE.seats[0]?.id ?? null,
+
   selectedPieceId: null,
   draggingPieceId: null,
   dragOriginSnapshot: null,
@@ -371,6 +581,8 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
   cameraResetTick: 0,
   pieceSeq: Object.keys(initialPieces).length + 1,
   slotSeq: initialSlotSeq,
+  scoreSeq: initialScores.length + 1,
+  logSeq: 2,
   past: [],
   future: [],
   statusMessage: null,
@@ -381,21 +593,31 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
   diceValues: [],
 
   gameSwitcherOpen: false,
+  rightPanelOpen: false,
 
   canInteractWithPiece: (pieceId) => {
     const state = get();
     const piece = state.pieces[pieceId];
     if (!piece) return false;
+    // Hidden private ghost belonging to another viewer cannot be interacted with
+    const viewerActor = state.viewerSeatId ?? "spectator";
+    if (piece.ghost && !piece.ghost.shared && piece.ghost.byPlayerId !== viewerActor) {
+      return false;
+    }
     if (!piece.locked) return true;
     return state.unlockMode || state.modifiers.alt;
   },
 
   getActiveGhostId: () => {
     const state = get();
-    if (state.selectedPieceId && state.pieces[state.selectedPieceId]?.ghost) {
+    const viewerActor = state.viewerSeatId ?? "spectator";
+    const isVisibleGhost = (p: PieceState | undefined): p is PieceState =>
+      Boolean(p?.ghost && (p.ghost.shared || p.ghost.byPlayerId === viewerActor));
+
+    if (state.selectedPieceId && isVisibleGhost(state.pieces[state.selectedPieceId])) {
       return state.selectedPieceId;
     }
-    const found = Object.values(state.pieces).find((p) => p.ghost !== null);
+    const found = Object.values(state.pieces).find((p) => isVisibleGhost(p));
     return found ? found.id : null;
   },
 
@@ -418,13 +640,13 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     if (!piece) return false;
     if (!state.canInteractWithPiece(pieceId)) return false;
 
-    const snapshot = createSnapshot(state.pieces, state.decks);
+    const snapshot = createSnapshot(state.pieces, state.decks, state.scores);
     const originPiece = clonePiece(piece);
     const nextPieces = {
       ...state.pieces,
       [pieceId]: {
         ...piece,
-        grabbedBy: LOCAL_PLAYER_ID,
+        grabbedBy: state.viewerSeatId ?? "spectator",
       },
     };
 
@@ -446,7 +668,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     const piece = state.pieces[pieceId];
     if (!piece) return;
 
-    const template = state.pkg.templates[piece.templateId];
+    const template = resolvePieceTemplate(state.pkg, piece.templateId);
     const [clampedX, clampedZ] = clampToTable(rawX, rawZ, state.pkg.tableSize);
 
     const snap = computeSnap({
@@ -455,10 +677,13 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       snapSystems: state.pkg.snapSystems,
       allowedTargets: template?.snapTargets,
       bypassSnap: state.modifiers.shift,
+      currentRotationY: piece.rotationY,
     });
 
     const [finalX, finalZ] = clampToTable(snap.x, snap.z, state.pkg.tableSize);
     const baseY = template ? LAYER_Y.PIECE_SURFACE + template.size[1] / 2 : piece.position[1];
+    const nextRotationY =
+      snap.snapped && snap.rotationY !== undefined ? snap.rotationY : piece.rotationY;
 
     set({
       pieces: {
@@ -466,6 +691,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
         [pieceId]: {
           ...piece,
           position: [finalX, baseY, finalZ],
+          rotationY: nextRotationY,
         },
       },
       lastRawDragXZ: [rawX, rawZ],
@@ -474,6 +700,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
         z: finalZ,
         snapped: snap.snapped,
         targetKind: snap.targetKind,
+        rotationY: snap.rotationY,
       },
     });
   },
@@ -493,17 +720,47 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       return;
     }
 
+    const template = resolvePieceTemplate(state.pkg, piece.templateId);
+    const isCard = template?.kind === "card";
+    const droppedHandSeat = isCard
+      ? findHandSeatAtPosition(piece.position[0], piece.position[2], state.pkg.seats)
+      : null;
+
+    const snappedToBoard =
+      piece.ghost === null &&
+      !droppedHandSeat &&
+      Boolean(state.snapPreview?.snapped);
+
+    const shouldAutoLockOnDrop =
+      piece.ghost === null &&
+      !piece.locked &&
+      Boolean(template?.autoLockOnCommit) &&
+      snappedToBoard;
+
     const releasedPiece: PieceState = {
       ...piece,
       grabbedBy: null,
-      zone: piece.ghost ? piece.zone : "board",
-      locked: piece.locked,
+      zone: piece.ghost ? piece.zone : droppedHandSeat ? "hand" : "board",
+      ownerSeatId: droppedHandSeat ? droppedHandSeat.id : piece.ownerSeatId,
+      locked: shouldAutoLockOnDrop ? true : piece.locked,
     };
 
-    const nextPieces = {
+    let nextPieces: Record<string, PieceState> = {
       ...state.pieces,
       [pieceId]: releasedPiece,
     };
+
+    // Re-layout affected hand mats cleanly if a card entered or left a seat's hand
+    const prevSeatId = state.dragOriginPiece?.zone === "hand" ? state.dragOriginPiece.ownerSeatId : null;
+    if (droppedHandSeat) {
+      nextPieces = layoutHandCardsForSeat(nextPieces, state.pkg, droppedHandSeat);
+    }
+    if (prevSeatId && prevSeatId !== droppedHandSeat?.id) {
+      const prevSeat = state.pkg.seats.find((s) => s.id === prevSeatId);
+      if (prevSeat) {
+        nextPieces = layoutHandCardsForSeat(nextPieces, state.pkg, prevSeat);
+      }
+    }
 
     const origin = state.dragOriginPiece;
     const movedOrRotated =
@@ -512,12 +769,24 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
         releasedPiece.position[0] - origin.position[0],
         releasedPiece.position[2] - origin.position[2],
       ) > 1e-4 ||
-        Math.abs(releasedPiece.rotationY - origin.rotationY) > 1e-4);
+        Math.abs(releasedPiece.rotationY - origin.rotationY) > 1e-4 ||
+        releasedPiece.zone !== origin.zone ||
+        releasedPiece.ownerSeatId !== origin.ownerSeatId);
 
     if (releasedPiece.ghost === null && movedOrRotated && state.dragOriginSnapshot) {
-      const label = state.pkg.templates[releasedPiece.templateId]?.label ?? "パーツ";
+      const label = piece.customLabel || template?.label || "パーツ";
+      const message = shouldAutoLockOnDrop
+        ? `${label} を配置し、自動ロックしました`
+        : droppedHandSeat
+          ? `${label} を ${droppedHandSeat.name} の手元へ移動しました`
+          : releasedPiece.locked
+            ? `${label} を移動し、再ロックしました`
+            : `${label} を移動しました`;
+      const logged = appendLog(state.actionLog, state.logSeq, message);
+
       set({
         pieces: nextPieces,
+        selectedPieceId: shouldAutoLockOnDrop ? null : pieceId,
         draggingPieceId: null,
         dragOriginSnapshot: null,
         dragOriginPiece: null,
@@ -525,9 +794,9 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
         snapPreview: null,
         past: pushHistory(state.past, state.dragOriginSnapshot),
         future: [],
-        statusMessage: releasedPiece.locked
-          ? `${label} を移動し、再ロックしました`
-          : `${label} を移動しました`,
+        statusMessage: message,
+        actionLog: logged.logs,
+        logSeq: logged.nextSeq,
       });
       return;
     }
@@ -555,7 +824,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     if (!piece) return;
     if (!state.canInteractWithPiece(targetId)) return;
 
-    const template = state.pkg.templates[piece.templateId];
+    const template = resolvePieceTemplate(state.pkg, piece.templateId);
     const stepDeg = template?.rotateStepDeg ?? 90;
     if (stepDeg <= 0) return;
 
@@ -575,7 +844,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       pieces: nextPieces,
       selectedPieceId: targetId,
       past: shouldPushHistory
-        ? pushHistory(state.past, createSnapshot(state.pieces, state.decks))
+        ? pushHistory(state.past, createSnapshot(state.pieces, state.decks, state.scores))
         : state.past,
       future: shouldPushHistory ? [] : state.future,
     });
@@ -605,7 +874,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     }
 
     const templateId = deck.cardTemplateIds[drawIndex];
-    const template = state.pkg.templates[templateId];
+    const template = resolvePieceTemplate(state.pkg, templateId);
     if (!template) return;
 
     const nextCardIds = [
@@ -625,28 +894,38 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       traySlots: nextTraySlots,
     };
 
+    const isGhostDraw = deck.drawMode === "as_ghost" || Boolean(template.useGhostOnDraw);
+    const targetSeat =
+      state.pkg.seats.find((s) => s.id === state.viewerSeatId) ?? state.pkg.seats[0] ?? null;
+
     const squareGrid = state.pkg.snapSystems.find((s) => s.type === "square_grid");
     const cellSize = squareGrid?.type === "square_grid" ? squareGrid.cellSize : 2.0;
-    const [spawnX, spawnZ] = findNextSpawnPosition(state.pieces, cellSize);
+    const [spawnX, spawnZ] = isGhostDraw
+      ? findNextSpawnPosition(state.pieces, cellSize)
+      : targetSeat
+        ? [targetSeat.handCenter[0], targetSeat.handCenter[2]]
+        : [0, 0];
+
     const baseY = LAYER_Y.PIECE_SURFACE + template.size[1] / 2;
     const originPosition: Vec3 = [spawnX, baseY, spawnZ];
-
-    const isGhostDraw = deck.drawMode === "as_ghost" || Boolean(template.useGhostOnDraw);
     const id = `piece-${state.pieceSeq}`;
+
+    // Development cards drawn from a secret deck start face-down; resource supplies start face-up.
+    const defaultFaceUp = isGhostDraw ? true : !deck.id.includes("dev");
 
     const drawnPiece: PieceState = {
       id,
       templateId,
       position: [...originPosition],
-      rotationY: 0,
-      zone: isGhostDraw ? "board" : "hand",
-      ownerSeatId: state.pkg.seats[0]?.id ?? null,
-      faceUp: true,
+      rotationY: !isGhostDraw && targetSeat ? targetSeat.handRotationY : 0,
+      zone: isGhostDraw ? "board" : targetSeat ? "hand" : "board",
+      ownerSeatId: targetSeat?.id ?? null,
+      faceUp: defaultFaceUp,
       locked: false,
       grabbedBy: null,
       ghost: isGhostDraw
         ? {
-            byPlayerId: LOCAL_PLAYER_ID,
+            byPlayerId: state.viewerSeatId ?? "spectator",
             shared: true,
             originZone: "deck",
             originDeckId: deck.id,
@@ -656,13 +935,22 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
         : null,
     };
 
-    const preDrawSnapshot = createSnapshot(state.pieces, state.decks);
+    let nextPieces: Record<string, PieceState> = {
+      ...state.pieces,
+      [id]: drawnPiece,
+    };
+    if (!isGhostDraw && targetSeat) {
+      nextPieces = layoutHandCardsForSeat(nextPieces, state.pkg, targetSeat);
+    }
+
+    const preDrawSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+    const message = isGhostDraw
+      ? `${template.label ?? "タイル"} を引きました（仮置き中・R/E/Qで回転・Enterで確定）`
+      : `${targetSeat ? `${targetSeat.name}の手元へ ` : ""}${template.label ?? "カード"} を1枚引きました`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
 
     set({
-      pieces: {
-        ...state.pieces,
-        [id]: drawnPiece,
-      },
+      pieces: nextPieces,
       decks: {
         ...state.decks,
         [deck.id]: nextDeck,
@@ -671,9 +959,9 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       pieceSeq: state.pieceSeq + 1,
       past: pushHistory(state.past, preDrawSnapshot),
       future: [],
-      statusMessage: isGhostDraw
-        ? `${template.label ?? "タイル"} を引きました（仮置き中・R/E/Qで回転・Enterで確定）`
-        : `${template.label ?? "カード"} を1枚引きました`,
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
     });
   },
 
@@ -682,7 +970,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     const deck = state.decks[deckId];
     if (!deck || deck.cardTemplateIds.length === 0) return;
 
-    const preShuffleSnapshot = createSnapshot(state.pieces, state.decks);
+    const preShuffleSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
     const shuffledIds = shuffleArray(deck.cardTemplateIds);
 
     let nextTraySlots = deck.traySlots;
@@ -698,6 +986,9 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       nextSlotSeq = generated.nextSeq;
     }
 
+    const message = `${deck.label} を混ぜました（残り ${shuffledIds.length} 枚）`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
     set({
       decks: {
         ...state.decks,
@@ -710,7 +1001,9 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       slotSeq: nextSlotSeq,
       past: pushHistory(state.past, preShuffleSnapshot),
       future: [],
-      statusMessage: `${deck.label} を混ぜました（残り ${shuffledIds.length} 枚）`,
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
     });
   },
 
@@ -721,7 +1014,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     const piece = state.pieces[targetId];
     if (!piece || !piece.ghost) return;
 
-    const template = state.pkg.templates[piece.templateId];
+    const template = resolvePieceTemplate(state.pkg, piece.templateId);
     const shouldAutoLock = template?.autoLockOnCommit ?? true;
 
     const committed: PieceState = {
@@ -737,6 +1030,11 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       [targetId]: committed,
     };
 
+    const message = shouldAutoLock
+      ? `${template?.label ?? "タイル"} を確定し、自動ロックしました`
+      : `${template?.label ?? "パーツ"} の配置を確定しました`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
     set({
       pieces: nextPieces,
       selectedPieceId: shouldAutoLock ? null : targetId,
@@ -745,11 +1043,11 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       dragOriginPiece: null,
       lastRawDragXZ: null,
       snapPreview: null,
-      past: pushHistory(state.past, createSnapshot(state.pieces, state.decks)),
+      past: pushHistory(state.past, createSnapshot(state.pieces, state.decks, state.scores)),
       future: [],
-      statusMessage: shouldAutoLock
-        ? `${template?.label ?? "タイル"} を確定し、自動ロックしました`
-        : `${template?.label ?? "パーツ"} の配置を確定しました`,
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
     });
   },
 
@@ -760,7 +1058,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     const piece = state.pieces[targetId];
     if (!piece || !piece.ghost) return;
 
-    const template = state.pkg.templates[piece.templateId];
+    const template = resolvePieceTemplate(state.pkg, piece.templateId);
     const nextPieces = { ...state.pieces };
     const nextDecks = { ...state.decks };
     let nextSlotSeq = state.slotSeq;
@@ -787,7 +1085,6 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
             traySlots: [...(deck.traySlots ?? []), restoredSlot],
           };
         } else {
-          // Return to the top of the stacked deck
           nextDecks[originDeckId] = {
             ...deck,
             cardTemplateIds: [piece.templateId, ...deck.cardTemplateIds],
@@ -807,9 +1104,9 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     const postCancelSnapshot: HistorySnapshot = {
       pieces: nextPieces,
       decks: nextDecks,
+      scores: state.scores,
     };
 
-    // Pop redundant draw snapshot if cancelling returns cleanly to pre-draw state
     let nextPast = state.past;
     if (
       nextPast.length > 0 &&
@@ -817,6 +1114,9 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     ) {
       nextPast = nextPast.slice(0, -1);
     }
+
+    const message = `${template?.label ?? "タイル"} の仮置きを取り消し、元に戻しました`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
 
     set({
       pieces: nextPieces,
@@ -829,8 +1129,246 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       lastRawDragXZ: null,
       snapPreview: null,
       past: nextPast,
-      statusMessage: `${template?.label ?? "タイル"} の仮置きを取り消し、元に戻しました`,
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
     });
+  },
+
+  toggleGhostShare: (explicitPieceId) => {
+    const state = get();
+    const targetId = explicitPieceId ?? state.getActiveGhostId();
+    if (!targetId) return;
+    const piece = state.pieces[targetId];
+    if (!piece || !piece.ghost) return;
+
+    const nextShared = !piece.ghost.shared;
+    const nextPieces = {
+      ...state.pieces,
+      [targetId]: {
+        ...piece,
+        ghost: {
+          ...piece.ghost,
+          shared: nextShared,
+        },
+      },
+    };
+    const message = nextShared
+      ? "仮置きを「全員に共有」に切り替えました"
+      : "仮置きを「自分のみ表示（非公開）」に切り替えました";
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
+    set({
+      pieces: nextPieces,
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
+    });
+  },
+
+  toggleCardFace: (explicitPieceId) => {
+    const state = get();
+    const targetId = explicitPieceId ?? state.selectedPieceId;
+    if (!targetId) return;
+    const piece = state.pieces[targetId];
+    if (!piece) return;
+
+    const template = resolvePieceTemplate(state.pkg, piece.templateId);
+    if (!template || (!template.allowToggleVisibility && template.kind !== "card")) {
+      return;
+    }
+
+    const nextFaceUp = !piece.faceUp;
+    const preSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+    const nextPieces = {
+      ...state.pieces,
+      [targetId]: {
+        ...piece,
+        faceUp: nextFaceUp,
+      },
+    };
+
+    const label = piece.customLabel || template.label || "カード";
+    const message = nextFaceUp
+      ? `${label} を表向き（全員へ公開）にしました`
+      : `${label} を裏向き（非公開）にしました`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
+    set({
+      pieces: nextPieces,
+      past: pushHistory(state.past, preSnapshot),
+      future: [],
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
+    });
+  },
+
+  setViewerSeatId: (seatId) => {
+    const state = get();
+    const seatName = seatId
+      ? (state.pkg.seats.find((s) => s.id === seatId)?.name ?? seatId)
+      : "観戦席";
+    const viewerActor = seatId ?? "spectator";
+    const selected = state.selectedPieceId ? state.pieces[state.selectedPieceId] : null;
+    const hideSelected =
+      selected?.ghost && !selected.ghost.shared && selected.ghost.byPlayerId !== viewerActor;
+
+    set({
+      viewerSeatId: seatId,
+      selectedPieceId: hideSelected ? null : state.selectedPieceId,
+      statusMessage: `視点を「${seatName}」へ切り替えました`,
+    });
+  },
+
+  spawnBlankPiece: ({ shape, color, label }) => {
+    const state = get();
+    const templateId = `blank-${shape}`;
+    const template = resolvePieceTemplate(state.pkg, templateId);
+    if (!template) return;
+
+    const trimmedLabel = label.trim() || template.label || "ブランク";
+    const preSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+
+    const id = `piece-${state.pieceSeq}`;
+    const jitterX = (Math.random() - 0.5) * 2.2;
+    const jitterZ = (Math.random() - 0.5) * 2.2;
+    const baseY = LAYER_Y.PIECE_SURFACE + template.size[1] / 2;
+
+    const newPiece: PieceState = {
+      id,
+      templateId,
+      customLabel: trimmedLabel,
+      customColor: color,
+      position: [jitterX, baseY, jitterZ],
+      rotationY: 0,
+      zone: "board",
+      ownerSeatId: state.viewerSeatId,
+      faceUp: true,
+      locked: false,
+      grabbedBy: null,
+      ghost: null,
+    };
+
+    const message = `ブランク${shape === "card" ? "カード" : shape === "token" ? "チップ" : "駒"}「${trimmedLabel}」を発行しました`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
+    set({
+      pieces: {
+        ...state.pieces,
+        [id]: newPiece,
+      },
+      selectedPieceId: id,
+      pieceSeq: state.pieceSeq + 1,
+      past: pushHistory(state.past, preSnapshot),
+      future: [],
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
+    });
+  },
+
+  addScoreEntry: (label, color) => {
+    const state = get();
+    const trimmed = label.trim();
+    if (!trimmed) return;
+    const preSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+    const entry: ScoreEntry = {
+      id: `score-custom-${state.scoreSeq}`,
+      label: trimmed,
+      color: color ?? "#a8a29e",
+      value: 0,
+    };
+    const message = `スコア項目「${trimmed}」を追加しました`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
+    set({
+      scores: [...state.scores, entry],
+      scoreSeq: state.scoreSeq + 1,
+      past: pushHistory(state.past, preSnapshot),
+      future: [],
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
+    });
+  },
+
+  adjustScore: (scoreId, delta) => {
+    const state = get();
+    const target = state.scores.find((s) => s.id === scoreId);
+    if (!target) return;
+    const preSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+    const nextValue = target.value + delta;
+    const nextScores = state.scores.map((s) =>
+      s.id === scoreId ? { ...s, value: nextValue } : s,
+    );
+    const message = `${target.label}: ${delta >= 0 ? `+${delta}` : delta}（計 ${nextValue}）`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
+    set({
+      scores: nextScores,
+      past: pushHistory(state.past, preSnapshot),
+      future: [],
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
+    });
+  },
+
+  setScoreValue: (scoreId, value) => {
+    const state = get();
+    if (!Number.isFinite(value)) return;
+    const target = state.scores.find((s) => s.id === scoreId);
+    if (!target || target.value === value) return;
+    const preSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+    const nextScores = state.scores.map((s) =>
+      s.id === scoreId ? { ...s, value } : s,
+    );
+
+    set({
+      scores: nextScores,
+      past: pushHistory(state.past, preSnapshot),
+      future: [],
+    });
+  },
+
+  removeScoreEntry: (scoreId) => {
+    const state = get();
+    const target = state.scores.find((s) => s.id === scoreId);
+    if (!target) return;
+    const preSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+    const message = `スコア項目「${target.label}」を削除しました`;
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
+    set({
+      scores: state.scores.filter((s) => s.id !== scoreId),
+      past: pushHistory(state.past, preSnapshot),
+      future: [],
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
+    });
+  },
+
+  resetScores: () => {
+    const state = get();
+    if (state.scores.every((s) => s.value === 0)) return;
+    const preSnapshot = createSnapshot(state.pieces, state.decks, state.scores);
+    const message = "自由スコアメモをすべて 0 にリセットしました";
+    const logged = appendLog(state.actionLog, state.logSeq, message);
+
+    set({
+      scores: state.scores.map((s) => ({ ...s, value: 0 })),
+      past: pushHistory(state.past, preSnapshot),
+      future: [],
+      statusMessage: message,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
+    });
+  },
+
+  toggleRightPanel: () => {
+    set((state) => ({ rightPanelOpen: !state.rightPanelOpen }));
   },
 
   setDiceCount: (count) => {
@@ -850,15 +1388,19 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
   },
 
   finishDiceRoll: (values) => {
+    const state = get();
     const sum = values.reduce((acc, v) => acc + v, 0);
     const label =
       values.length === 1
         ? `ダイス出目: ${values[0]}`
         : `ダイス出目: ${values.join(" + ")} = ${sum}`;
+    const logged = appendLog(state.actionLog, state.logSeq, label);
     set({
       diceRolling: false,
       diceValues: values,
       statusMessage: label,
+      actionLog: logged.logs,
+      logSeq: logged.nextSeq,
     });
   },
 
@@ -870,11 +1412,15 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     preloadPackageTextures(nextPkg);
     const nextPieces = buildInitialPieces(nextPkg);
     const { decks: nextDecks, nextSlotSeq } = buildInitialDecks(nextPkg.decks, 1);
+    const nextScores = buildInitialScores(nextPkg);
+    const message = `「${nextPkg.name}」へ切り替えました`;
 
     set((state) => ({
       pkg: nextPkg,
       pieces: nextPieces,
       decks: nextDecks,
+      scores: nextScores,
+      viewerSeatId: nextPkg.seats[0]?.id ?? null,
       selectedPieceId: null,
       draggingPieceId: null,
       dragOriginSnapshot: null,
@@ -884,6 +1430,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       unlockMode: false,
       pieceSeq: Object.keys(nextPieces).length + 1,
       slotSeq: nextSlotSeq,
+      scoreSeq: nextScores.length + 1,
       past: [],
       future: [],
       diceCount: nextPkg.dice.count >= 2 ? 2 : 1,
@@ -891,7 +1438,9 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
       diceValues: [],
       gameSwitcherOpen: false,
       cameraResetTick: state.cameraResetTick + 1,
-      statusMessage: `「${nextPkg.name}」へ切り替えました`,
+      statusMessage: message,
+      actionLog: [{ id: state.logSeq, text: message, time: nowTimeString() }],
+      logSeq: state.logSeq + 1,
     }));
   },
 
@@ -933,12 +1482,13 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     const previous = state.past[state.past.length - 1];
     const nextPast = state.past.slice(0, -1);
     const nextFuture = [
-      createSnapshot(state.pieces, state.decks),
+      createSnapshot(state.pieces, state.decks, state.scores),
       ...state.future,
     ].slice(0, MAX_HISTORY);
 
     const restoredPieces = clonePieces(previous.pieces);
     const restoredDecks = cloneDecks(previous.decks);
+    const restoredScores = cloneScores(previous.scores);
     const nextSelected =
       state.selectedPieceId &&
       restoredPieces[state.selectedPieceId] &&
@@ -949,6 +1499,7 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
     set({
       pieces: restoredPieces,
       decks: restoredDecks,
+      scores: restoredScores,
       selectedPieceId: nextSelected,
       draggingPieceId: null,
       dragOriginSnapshot: null,
@@ -967,16 +1518,21 @@ export const useTableStore = create<TableStoreState>((set, get) => ({
 
     const next = state.future[0];
     const nextFuture = state.future.slice(1);
-    const nextPast = pushHistory(state.past, createSnapshot(state.pieces, state.decks));
+    const nextPast = pushHistory(
+      state.past,
+      createSnapshot(state.pieces, state.decks, state.scores),
+    );
 
     const restoredPieces = clonePieces(next.pieces);
     const restoredDecks = cloneDecks(next.decks);
+    const restoredScores = cloneScores(next.scores);
     const nextSelected =
       Object.values(restoredPieces).find((p) => p.ghost !== null)?.id ?? null;
 
     set({
       pieces: restoredPieces,
       decks: restoredDecks,
+      scores: restoredScores,
       selectedPieceId: nextSelected,
       draggingPieceId: null,
       dragOriginSnapshot: null,

@@ -17,6 +17,8 @@ export type HexGridSnapDef = {
   origin: [number, number];
   targets: Array<"center" | "vertex" | "edge">;
   snapRadius: number;
+  /** Optional axial coordinates [q, r] for rendering visual hex outlines on the desk */
+  hexCoords?: Array<[number, number]>;
 };
 
 export interface SnapNodeDef {

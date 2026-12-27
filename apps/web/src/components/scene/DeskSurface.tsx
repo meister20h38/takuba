@@ -1,7 +1,11 @@
 import { useEffect, useMemo } from "react";
 import { useTexture } from "@react-three/drei";
 import * as THREE from "three";
-import type { NodeListSnapDef } from "@takuba/shared";
+import {
+  hexAxialToWorld,
+  type HexGridSnapDef,
+  type NodeListSnapDef,
+} from "@takuba/shared";
 import { useTableStore } from "../../store/tableStore";
 import { assetUrl } from "../../lib/assetUrl";
 import { LAYER_Y } from "./sceneLayers";
@@ -93,17 +97,16 @@ function NodeListOverlay({ def }: { def: NodeListSnapDef }) {
 
   return (
     <group>
-      {/* Connecting track guide lines */}
       {def.paths && def.paths.length > 0 && (
         <lineSegments geometry={pathGeometry}>
           <lineBasicMaterial color="#e7dec8" transparent opacity={0.42} depthWrite={false} />
         </lineSegments>
       )}
 
-      {/* Circular color-coded node spaces */}
       {def.nodes.map((node) => {
+        const isFinishPocket = node.id.startsWith("finish-");
         const isSpecial = node.kind === "start" || node.kind === "goal" || node.kind === "home";
-        const radius = node.kind === "goal" && node.id === "goal-center" ? 0.56 : isSpecial ? 0.42 : 0.36;
+        const radius = isFinishPocket ? 0.34 : isSpecial ? 0.41 : 0.36;
         const fillColor = node.color ?? "#e7dec8";
         return (
           <group key={node.id} position={[node.x, LAYER_Y.GRID_LINES + 0.002, node.z]}>
@@ -112,7 +115,7 @@ function NodeListOverlay({ def }: { def: NodeListSnapDef }) {
               <meshBasicMaterial
                 color={fillColor}
                 transparent
-                opacity={node.kind === "home" ? 0.35 : 0.82}
+                opacity={node.kind === "home" ? 0.36 : isFinishPocket ? 0.92 : 0.82}
                 depthWrite={false}
                 polygonOffset
                 polygonOffsetFactor={-1}
@@ -120,11 +123,11 @@ function NodeListOverlay({ def }: { def: NodeListSnapDef }) {
               />
             </mesh>
             <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[radius * 0.86, radius * 1.04, 24]} />
+              <ringGeometry args={[radius * 0.84, radius * 1.04, 24]} />
               <meshBasicMaterial
-                color={node.kind === "track" ? "#6b5e4c" : "#fef3c7"}
+                color={isFinishPocket ? "#fde68a" : node.kind === "track" ? "#6b5e4c" : "#fef3c7"}
                 transparent
-                opacity={0.8}
+                opacity={0.85}
                 side={THREE.DoubleSide}
                 depthWrite={false}
                 polygonOffset
@@ -135,6 +138,76 @@ function NodeListOverlay({ def }: { def: NodeListSnapDef }) {
           </group>
         );
       })}
+    </group>
+  );
+}
+
+function HexGridOverlay({ def }: { def: HexGridSnapDef }) {
+  const { edgeGeometry, uniqueVertices } = useMemo(() => {
+    const coords = def.hexCoords ?? [];
+    const R = def.radius;
+    const edgeVerts: number[] = [];
+    const vertexMap = new Map<string, [number, number]>();
+
+    for (const [q, r] of coords) {
+      const [hx, hz] = hexAxialToWorld(q, r, R, def.origin);
+      const corners: Array<[number, number]> = [];
+      for (let i = 0; i < 6; i++) {
+        const angle = (Math.PI / 180) * (60 * i - 30);
+        const vx = hx + R * Math.cos(angle);
+        const vz = hz + R * Math.sin(angle);
+        corners.push([vx, vz]);
+        const key = `${Math.round(vx * 20)},${Math.round(vz * 20)}`;
+        if (!vertexMap.has(key)) {
+          vertexMap.set(key, [vx, vz]);
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        const [ax, az] = corners[i];
+        const [bx, bz] = corners[(i + 1) % 6];
+        edgeVerts.push(ax, LAYER_Y.GRID_LINES + 0.145, az, bx, LAYER_Y.GRID_LINES + 0.145, bz);
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(edgeVerts, 3));
+    return {
+      edgeGeometry: geometry,
+      uniqueVertices: Array.from(vertexMap.values()),
+    };
+  }, [def]);
+
+  useEffect(() => {
+    return () => {
+      edgeGeometry.dispose();
+    };
+  }, [edgeGeometry]);
+
+  if (!def.hexCoords || def.hexCoords.length === 0) return null;
+
+  return (
+    <group>
+      {/* Subtle coastline / hex edge guides resting cleanly over tile borders */}
+      <lineSegments geometry={edgeGeometry}>
+        <lineBasicMaterial color="#f5e6c8" transparent opacity={0.35} depthWrite={false} />
+      </lineSegments>
+
+      {/* Subtle vertex dots indicating settlement/city snap corners */}
+      {uniqueVertices.map(([vx, vz], idx) => (
+        <mesh
+          key={idx}
+          position={[vx, LAYER_Y.GRID_LINES + 0.147, vz]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          <circleGeometry args={[0.09, 12]} />
+          <meshBasicMaterial
+            color="#fef3c7"
+            transparent
+            opacity={0.42}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -184,6 +257,9 @@ export function DeskSurface() {
   const nodeListSystems = pkg.snapSystems.filter(
     (s): s is NodeListSnapDef => s.type === "node_list",
   );
+  const hexGridSystems = pkg.snapSystems.filter(
+    (s): s is HexGridSnapDef => s.type === "hex_grid",
+  );
 
   // Build square grid lines ONLY when the active package defines a `square_grid`.
   const gridGeometry = useMemo(() => {
@@ -220,6 +296,7 @@ export function DeskSurface() {
   }, [gridGeometry]);
 
   const cellSize = squareGrid?.type === "square_grid" ? squareGrid.cellSize : 2.0;
+  const hexRadius = hexGridSystems[0]?.radius ?? 2.0;
 
   return (
     <group>
@@ -247,15 +324,64 @@ export function DeskSurface() {
         </lineSegments>
       )}
 
-      {/* Node-list board spaces & connecting paths (rendered for Ludo, etc.) */}
+      {/* Node-list board spaces & connecting paths (Ludo) */}
       {nodeListSystems.map((sys) => (
         <NodeListOverlay key={sys.id} def={sys} />
+      ))}
+
+      {/* Hex grid border & vertex snap guides (Catan) */}
+      {hexGridSystems.map((sys) => (
+        <HexGridOverlay key={sys.id} def={sys} />
       ))}
 
       {/* Magnetic snap preview reticle on the table while dragging */}
       {draggingPieceId && snapPreview && (
         <group position={[snapPreview.x, 0, snapPreview.z]}>
-          {snapPreview.snapped && snapPreview.targetKind === "node" ? (
+          {snapPreview.snapped && snapPreview.targetKind === "edge" ? (
+            <group
+              position={[0, LAYER_Y.SNAP_PREVIEW_RING + 0.15, 0]}
+              rotation={[0, snapPreview.rotationY ?? 0, 0]}
+            >
+              <mesh rotation={[-Math.PI / 2, 0, 0]}>
+                <planeGeometry args={[1.32, 0.34]} />
+                <meshBasicMaterial
+                  color="#fbbf24"
+                  transparent
+                  opacity={0.78}
+                  side={THREE.DoubleSide}
+                  depthWrite={false}
+                />
+              </mesh>
+            </group>
+          ) : snapPreview.snapped && snapPreview.targetKind === "vertex" ? (
+            <mesh
+              rotation={[-Math.PI / 2, 0, 0]}
+              position={[0, LAYER_Y.SNAP_PREVIEW_RING + 0.15, 0]}
+            >
+              <ringGeometry args={[0.26, 0.4, 24]} />
+              <meshBasicMaterial
+                color="#fbbf24"
+                transparent
+                opacity={0.95}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+          ) : snapPreview.snapped && snapPreview.targetKind === "center" ? (
+            <mesh
+              rotation={[-Math.PI / 2, 0, Math.PI / 6]}
+              position={[0, LAYER_Y.SNAP_PREVIEW_RING + 0.15, 0]}
+            >
+              <ringGeometry args={[hexRadius * 0.44, hexRadius * 0.54, 6]} />
+              <meshBasicMaterial
+                color="#fbbf24"
+                transparent
+                opacity={0.9}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+          ) : snapPreview.snapped && snapPreview.targetKind === "node" ? (
             <mesh
               rotation={[-Math.PI / 2, 0, 0]}
               position={[0, LAYER_Y.SNAP_PREVIEW_RING, 0]}
@@ -311,7 +437,7 @@ export function DeskSurface() {
           ) : (
             <mesh
               rotation={[-Math.PI / 2, 0, 0]}
-              position={[0, LAYER_Y.SNAP_PREVIEW_RING, 0]}
+              position={[0, LAYER_Y.SNAP_PREVIEW_RING + 0.15, 0]}
             >
               <ringGeometry args={[0.26, 0.34, 24]} />
               <meshBasicMaterial

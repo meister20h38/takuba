@@ -1,21 +1,25 @@
 import { Suspense, useEffect } from "react";
 import { Canvas } from "@react-three/fiber";
+import { useTexture } from "@react-three/drei";
 import * as THREE from "three";
-import { useTableStore } from "../../store/tableStore";
-import { PHASE2_GAME_PACKAGES } from "../../game-packages";
+import { resolvePieceTemplate, useTableStore } from "../../store/tableStore";
+import { PHASE3_GAME_PACKAGES } from "../../game-packages";
 import { preloadPackageTextures } from "../../lib/preloadTextures";
+import { assetUrl } from "../../lib/assetUrl";
 import { CameraRig, DEFAULT_CAMERA_POSITION } from "./CameraRig";
 import { DeskSurface, DeskSurfaceFallback } from "./DeskSurface";
 import { DragController } from "./DragController";
 import { TablePiece } from "./TablePiece";
 import { DeckArea } from "./DeckArea";
 import { DiceTray, DiceTrayFallback } from "./DiceTray";
+import { HandAreas } from "./HandAreas";
 
-// Preload all available package textures immediately so neither spawning tiles
-// nor switching games causes a Suspense black-flash.
-for (const entry of PHASE2_GAME_PACKAGES) {
+// Preload all package textures and universal card back immediately so neither
+// spawning pieces/cards nor switching games triggers a Suspense black-flash.
+for (const entry of PHASE3_GAME_PACKAGES) {
   preloadPackageTextures(entry.pkg);
 }
+useTexture.preload(assetUrl("textures/card-back.svg"));
 
 function SceneContents() {
   const pkg = useTableStore((s) => s.pkg);
@@ -25,27 +29,32 @@ function SceneContents() {
     preloadPackageTextures(pkg);
   }, [pkg]);
 
+  const span = Math.max(pkg.tableSize[0], pkg.tableSize[1]);
+  const shadowHalf = Math.max(16, span * 0.62);
+  const fogNear = Math.max(36, span * 1.45);
+  const fogFar = Math.max(72, span * 2.5);
+
   return (
     <>
       <color attach="background" args={["#1c1917"]} />
-      <fog attach="fog" args={["#1c1917", 28, 52]} />
+      <fog attach="fog" args={["#1c1917", fogNear, fogFar]} />
 
-      {/* Warm clubroom lighting with soft shadows */}
+      {/* Warm clubroom lighting with soft shadows scaled to table size */}
       <ambientLight intensity={0.48} color="#fff7ed" />
       <hemisphereLight args={["#fef3c7", "#292524", 0.55]} />
       <directionalLight
-        position={[9, 18, 10]}
+        position={[12, 24, 14]}
         intensity={1.35}
         color="#fffbeb"
         castShadow
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
         shadow-camera-near={2}
-        shadow-camera-far={44}
-        shadow-camera-left={-15}
-        shadow-camera-right={15}
-        shadow-camera-top={13}
-        shadow-camera-bottom={-13}
+        shadow-camera-far={64}
+        shadow-camera-left={-shadowHalf}
+        shadow-camera-right={shadowHalf}
+        shadow-camera-top={shadowHalf}
+        shadow-camera-bottom={-shadowHalf}
         shadow-bias={-0.0005}
         shadow-normalBias={0.02}
       />
@@ -58,6 +67,7 @@ function SceneContents() {
         <DeskSurface />
       </Suspense>
 
+      <HandAreas />
       <DeckArea />
 
       <Suspense fallback={<DiceTrayFallback />}>
@@ -65,7 +75,7 @@ function SceneContents() {
       </Suspense>
 
       {Object.values(pieces).map((piece) => {
-        const template = pkg.templates[piece.templateId];
+        const template = resolvePieceTemplate(pkg, piece.templateId);
         if (!template) return null;
         return <TablePiece key={piece.id} piece={piece} template={template} />;
       })}
@@ -95,7 +105,7 @@ export function TableScene() {
           ],
           fov: 42,
           near: 0.5,
-          far: 100,
+          far: 160,
         }}
       >
         <SceneContents />

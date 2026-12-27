@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentRef } from "react";
+import { useEffect, useMemo, useRef, type ComponentRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -6,8 +6,21 @@ import { useTableStore } from "../../store/tableStore";
 
 type OrbitControlsHandle = ComponentRef<typeof OrbitControls>;
 
-export const DEFAULT_CAMERA_POSITION = new THREE.Vector3(0, 14.5, 11.5);
-export const DEFAULT_CAMERA_TARGET = new THREE.Vector3(0, 0, 0.5);
+export function computeDefaultCameraPose(tableSize: [number, number]): {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  maxDistance: number;
+} {
+  const span = Math.max(tableSize[0], tableSize[1] * 1.25);
+  const scale = Math.max(1, span / 24);
+  return {
+    position: new THREE.Vector3(0, 14.5 * scale, 11.5 * scale),
+    target: new THREE.Vector3(0, 0, 0.5),
+    maxDistance: Math.max(30, span * 1.48),
+  };
+}
+
+export const DEFAULT_CAMERA_POSITION = computeDefaultCameraPose([38, 28]).position;
 
 export function CameraRig() {
   const controlsRef = useRef<OrbitControlsHandle | null>(null);
@@ -19,6 +32,11 @@ export function CameraRig() {
   const isDraggingPiece = useTableStore((s) => s.draggingPieceId !== null);
   const cameraResetTick = useTableStore((s) => s.cameraResetTick);
   const tableSize = useTableStore((s) => s.pkg.tableSize);
+
+  const defaultPose = useMemo(
+    () => computeDefaultCameraPose(tableSize),
+    [tableSize],
+  );
 
   // Enforce strict camera/piece input separation:
   // - Right drag: Orbit
@@ -34,7 +52,7 @@ export function CameraRig() {
     };
   }, [spacePressed]);
 
-  // Trigger smooth camera reset when V key or reset button is used.
+  // Trigger smooth camera reset when V key, reset button, or package switch occurs.
   useEffect(() => {
     if (cameraResetTick !== prevResetTickRef.current) {
       prevResetTickRef.current = cameraResetTick;
@@ -61,14 +79,14 @@ export function CameraRig() {
 
     if (isResettingRef.current) {
       const t = 1 - Math.exp(-10 * delta);
-      camera.position.lerp(DEFAULT_CAMERA_POSITION, t);
-      controls.target.lerp(DEFAULT_CAMERA_TARGET, t);
+      camera.position.lerp(defaultPose.position, t);
+      controls.target.lerp(defaultPose.target, t);
       if (
-        camera.position.distanceTo(DEFAULT_CAMERA_POSITION) < 0.03 &&
-        controls.target.distanceTo(DEFAULT_CAMERA_TARGET) < 0.03
+        camera.position.distanceTo(defaultPose.position) < 0.04 &&
+        controls.target.distanceTo(defaultPose.target) < 0.04
       ) {
-        camera.position.copy(DEFAULT_CAMERA_POSITION);
-        controls.target.copy(DEFAULT_CAMERA_TARGET);
+        camera.position.copy(defaultPose.position);
+        controls.target.copy(defaultPose.target);
         isResettingRef.current = false;
       }
       controls.update();
@@ -76,8 +94,8 @@ export function CameraRig() {
     }
 
     // Clamp pan target to stay near the tabletop bounds.
-    const maxX = tableSize[0] * 0.48;
-    const maxZ = tableSize[1] * 0.48;
+    const maxX = tableSize[0] * 0.5;
+    const maxZ = tableSize[1] * 0.5;
     controls.target.x = THREE.MathUtils.clamp(controls.target.x, -maxX, maxX);
     controls.target.z = THREE.MathUtils.clamp(controls.target.z, -maxZ, maxZ);
     controls.target.y = 0;
@@ -88,17 +106,17 @@ export function CameraRig() {
       ref={controlsRef}
       makeDefault
       enabled={!isDraggingPiece}
-      target={[DEFAULT_CAMERA_TARGET.x, DEFAULT_CAMERA_TARGET.y, DEFAULT_CAMERA_TARGET.z]}
+      target={[defaultPose.target.x, defaultPose.target.y, defaultPose.target.z]}
       enableDamping
       dampingFactor={0.08}
       screenSpacePanning={false}
       minDistance={6}
-      maxDistance={28}
+      maxDistance={defaultPose.maxDistance}
       minPolarAngle={0.22}
       maxPolarAngle={Math.PI / 2.25}
-      panSpeed={0.95}
+      panSpeed={1.0}
       rotateSpeed={0.75}
-      zoomSpeed={1.0}
+      zoomSpeed={1.05}
       mouseButtons={{
         LEFT: spacePressed ? THREE.MOUSE.PAN : (null as unknown as THREE.MOUSE),
         MIDDLE: THREE.MOUSE.PAN,

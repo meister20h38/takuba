@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { PHASE2_GAME_PACKAGES } from "../../game-packages";
+import { PHASE3_GAME_PACKAGES } from "../../game-packages";
 import { useTableStore } from "../../store/tableStore";
 
 export function GameSwitcherModal() {
@@ -28,7 +28,7 @@ export function GameSwitcherModal() {
       onClick={() => setOpen(false)}
     >
       <div
-        className="w-full max-w-xl rounded-2xl border border-stone-700 bg-stone-900 p-5 shadow-2xl"
+        className="w-full max-w-2xl rounded-2xl border border-stone-700 bg-stone-900 p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
@@ -48,7 +48,7 @@ export function GameSwitcherModal() {
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          {PHASE2_GAME_PACKAGES.map(({ pkg, subtitle, description, tags }) => {
+          {PHASE3_GAME_PACKAGES.map(({ pkg, subtitle, description, tags }) => {
             const isCurrent = pkg.id === currentPkgId;
             return (
               <button

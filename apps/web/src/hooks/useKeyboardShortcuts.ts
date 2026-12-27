@@ -70,6 +70,12 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      if (key === "f") {
+        e.preventDefault();
+        store.toggleCardFace();
+        return;
+      }
+
       if (e.key === "Enter") {
         const ghostId = store.getActiveGhostId();
         if (ghostId) {
