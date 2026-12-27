@@ -110,7 +110,7 @@ export interface PieceTemplate {
   allowToggleVisibility?: boolean; // trueなら F キーで faceUp 切替可能
 }
 
-export type DeckStyle = "stack" | "blind_tray";
+export type DeckDisplayMode = "stack" | "blind_tray";
 
 export interface DeckDef {
   id: string;
@@ -118,8 +118,8 @@ export interface DeckDef {
   position: Vec3;
   cardTemplateIds: string[]; // 山札に含まれるテンプレートID一覧
   drawMode: "to_hand" | "as_ghost";
-  style?: DeckStyle;         // デフォルト "stack"。"blind_tray" は箱の蓋トレイ表示
-  traySize?: [number, number]; // style === "blind_tray" 時のトレイ内寸 [width, depth]
+  displayMode?: DeckDisplayMode; // デフォルト "stack"。"blind_tray" は箱の蓋トレイ表示
+  traySize?: [number, number];   // displayMode === "blind_tray" 時のトレイ内寸 [width, depth]
 }
 
 export interface SeatDef {
@@ -183,6 +183,7 @@ export interface DeckTraySlot {
   x: number;         // トレイ中心からの相対X座標
   z: number;         // トレイ中心からの相対Z座標
   rotationY: number; // 微角度ブレ（ラジアン）
+  order: number;     // Z-fighting防止用の微小段差順
 }
 
 export interface DeckState {
@@ -190,9 +191,9 @@ export interface DeckState {
   label: string;
   position: Vec3;
   drawMode: "to_hand" | "as_ghost";
-  style: DeckStyle;
+  displayMode: DeckDisplayMode;
   traySize?: [number, number];
-  traySlots?: DeckTraySlot[]; // style === "blind_tray" 時の公開用見た目スロット（中身 templateId は含めない）
+  traySlots?: DeckTraySlot[]; // displayMode === "blind_tray" 時の公開用見た目スロット（中身 templateId は含めない）
   cardTemplateIds: string[];  // サーバー側で実体を保持（クライアントには配信しない）
 }
 
@@ -284,7 +285,7 @@ export interface RoomState {
    - 受信者の `playerId !== piece.ghost.byPlayerId` の場合、その `piece` 自体を配信対象から除外する。
 3. **山札・箱の蓋トレイ (`decks`)**:
    - 中身の `cardTemplateIds` 配列は一切クライアントへ送信せず、`remainingCount` のみ送る。
-   - `style === "blind_tray"` の場合は、各裏向きタイルの見た目配置を表す `traySlots`（`slotId`, `x`, `z`, `rotationY`）のみを配信し、対応する `templateId` はサーバー側でのみ保持する。プレイヤーが任意の `slotId` を引いた瞬間にのみサーバー側で中身を確定・紐づけて生成する（非公開仮置きの場合は本人以外へさらに除外）。
+   - `displayMode === "blind_tray"` の場合は、各裏向きタイルの見た目配置を表す `traySlots`（`slotId`, `x`, `z`, `rotationY`, `order`）のみを配信し、対応する `templateId` はサーバー側でのみ保持する。プレイヤーが任意の `slotId` を引いた瞬間にのみサーバー側で中身を確定・紐づけて生成する（非公開仮置きの場合は本人以外へさらに除外）。
 
 ### 5.3 ダイス物理の同期方針（MVP）
 身内プレイ前提のため、サーバー側WASM負荷を避けつつ全画面で同じ転がり方を見せる方式を採用する。

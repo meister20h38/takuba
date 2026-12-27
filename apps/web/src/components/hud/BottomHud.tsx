@@ -159,6 +159,9 @@ export function BottomHud() {
             <span>
               <strong className="text-stone-100">R/E・Q</strong>: 90°回転
             </span>
+            <span>
+              <strong className="text-stone-100">トレイ／山札クリック</strong>: 1枚引く
+            </span>
           </div>
         )}
       </div>

@@ -1,41 +1,21 @@
 import { Suspense, useEffect } from "react";
 import { Canvas } from "@react-three/fiber";
-import { useTexture } from "@react-three/drei";
 import * as THREE from "three";
-import type { GamePackage } from "@takuba/shared";
 import { useTableStore } from "../../store/tableStore";
-import { PHASE1_SANDBOX_PACKAGE } from "../../game-packages/phase1Sandbox";
-import { assetUrl } from "../../lib/assetUrl";
+import { PHASE2_GAME_PACKAGES } from "../../game-packages";
+import { preloadPackageTextures } from "../../lib/preloadTextures";
 import { CameraRig, DEFAULT_CAMERA_POSITION } from "./CameraRig";
 import { DeskSurface, DeskSurfaceFallback } from "./DeskSurface";
 import { DragController } from "./DragController";
 import { TablePiece } from "./TablePiece";
+import { DeckArea } from "./DeckArea";
+import { DiceTray, DiceTrayFallback } from "./DiceTray";
 
-function collectPackageTextureUrls(pkg: GamePackage): string[] {
-  const urls = new Set<string>();
-  if (pkg.boardTexture) {
-    urls.add(assetUrl(pkg.boardTexture));
-  }
-  for (const template of Object.values(pkg.templates)) {
-    if (template.frontTexture) {
-      urls.add(assetUrl(template.frontTexture));
-    }
-    if (template.backTexture) {
-      urls.add(assetUrl(template.backTexture));
-    }
-  }
-  return Array.from(urls);
+// Preload all available package textures immediately so neither spawning tiles
+// nor switching games causes a Suspense black-flash.
+for (const entry of PHASE2_GAME_PACKAGES) {
+  preloadPackageTextures(entry.pkg);
 }
-
-function preloadPackageTextures(pkg: GamePackage) {
-  for (const url of collectPackageTextureUrls(pkg)) {
-    useTexture.preload(url);
-  }
-}
-
-// Kick off preloading immediately on module evaluation so newly spawned tiles
-// never trigger an unexpected texture suspension flash.
-preloadPackageTextures(PHASE1_SANDBOX_PACKAGE);
 
 function SceneContents() {
   const pkg = useTableStore((s) => s.pkg);
@@ -48,7 +28,7 @@ function SceneContents() {
   return (
     <>
       <color attach="background" args={["#1c1917"]} />
-      <fog attach="fog" args={["#1c1917", 26, 48]} />
+      <fog attach="fog" args={["#1c1917", 28, 52]} />
 
       {/* Warm clubroom lighting with soft shadows */}
       <ambientLight intensity={0.48} color="#fff7ed" />
@@ -61,11 +41,11 @@ function SceneContents() {
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
         shadow-camera-near={2}
-        shadow-camera-far={42}
-        shadow-camera-left={-14}
-        shadow-camera-right={14}
-        shadow-camera-top={12}
-        shadow-camera-bottom={-12}
+        shadow-camera-far={44}
+        shadow-camera-left={-15}
+        shadow-camera-right={15}
+        shadow-camera-top={13}
+        shadow-camera-bottom={-13}
         shadow-bias={-0.0005}
         shadow-normalBias={0.02}
       />
@@ -73,9 +53,15 @@ function SceneContents() {
       <CameraRig />
       <DragController />
 
-      {/* Localized Suspense boundaries so loading one texture never blanks out the scene */}
+      {/* Localized Suspense boundaries so loading one texture or Rapier WASM never blanks out the scene */}
       <Suspense fallback={<DeskSurfaceFallback />}>
         <DeskSurface />
+      </Suspense>
+
+      <DeckArea />
+
+      <Suspense fallback={<DiceTrayFallback />}>
+        <DiceTray />
       </Suspense>
 
       {Object.values(pieces).map((piece) => {

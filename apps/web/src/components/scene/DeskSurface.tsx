@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useTexture } from "@react-three/drei";
 import * as THREE from "three";
+import type { NodeListSnapDef } from "@takuba/shared";
 import { useTableStore } from "../../store/tableStore";
 import { assetUrl } from "../../lib/assetUrl";
 import { LAYER_Y } from "./sceneLayers";
@@ -28,7 +29,7 @@ function WoodenDeskFrame({ tableW, tableD }: { tableW: number; tableD: number })
         />
       </mesh>
 
-      {/* Raised wooden rim rails: bottom face strictly at LAYER_Y.DESK_SLAB_TOP (no coplanar overlap with slab walls) */}
+      {/* Raised wooden rim rails: bottom face strictly at LAYER_Y.DESK_SLAB_TOP */}
       <mesh
         position={[0, LAYER_Y.DESK_SLAB_TOP + railHeight / 2, -(tableD / 2 + 0.35)]}
         receiveShadow
@@ -65,6 +66,79 @@ function WoodenDeskFrame({ tableW, tableD }: { tableW: number; tableD: number })
   );
 }
 
+function NodeListOverlay({ def }: { def: NodeListSnapDef }) {
+  const pathGeometry = useMemo(() => {
+    const nodeMap = new Map(def.nodes.map((n) => [n.id, n]));
+    const vertices: number[] = [];
+
+    for (const seq of def.paths ?? []) {
+      for (let i = 0; i < seq.length - 1; i++) {
+        const a = nodeMap.get(seq[i]);
+        const b = nodeMap.get(seq[i + 1]);
+        if (!a || !b) continue;
+        vertices.push(a.x, LAYER_Y.GRID_LINES, a.z, b.x, LAYER_Y.GRID_LINES, b.z);
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    return geometry;
+  }, [def]);
+
+  useEffect(() => {
+    return () => {
+      pathGeometry.dispose();
+    };
+  }, [pathGeometry]);
+
+  return (
+    <group>
+      {/* Connecting track guide lines */}
+      {def.paths && def.paths.length > 0 && (
+        <lineSegments geometry={pathGeometry}>
+          <lineBasicMaterial color="#e7dec8" transparent opacity={0.42} depthWrite={false} />
+        </lineSegments>
+      )}
+
+      {/* Circular color-coded node spaces */}
+      {def.nodes.map((node) => {
+        const isSpecial = node.kind === "start" || node.kind === "goal" || node.kind === "home";
+        const radius = node.kind === "goal" && node.id === "goal-center" ? 0.56 : isSpecial ? 0.42 : 0.36;
+        const fillColor = node.color ?? "#e7dec8";
+        return (
+          <group key={node.id} position={[node.x, LAYER_Y.GRID_LINES + 0.002, node.z]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[radius, 24]} />
+              <meshBasicMaterial
+                color={fillColor}
+                transparent
+                opacity={node.kind === "home" ? 0.35 : 0.82}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-1}
+                polygonOffsetUnits={-1}
+              />
+            </mesh>
+            <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[radius * 0.86, radius * 1.04, 24]} />
+              <meshBasicMaterial
+                color={node.kind === "track" ? "#6b5e4c" : "#fef3c7"}
+                transparent
+                opacity={0.8}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-2}
+                polygonOffsetUnits={-2}
+              />
+            </mesh>
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
 /**
  * Fallback rendered only while the initial board mat texture loads,
  * keeping the desk visible without flashing black.
@@ -81,11 +155,7 @@ export function DeskSurfaceFallback() {
         receiveShadow
       >
         <planeGeometry args={[tableW, tableD]} />
-        <meshStandardMaterial
-          color="#2b4c3f"
-          roughness={0.92}
-          metalness={0.02}
-        />
+        <meshStandardMaterial color="#2b4c3f" roughness={0.92} metalness={0.02} />
       </mesh>
     </group>
   );
@@ -110,12 +180,17 @@ export function DeskSurface() {
     matTexture.needsUpdate = true;
   }, [matTexture]);
 
-  // Build crisp subtle square grid lines matching the package's `square_grid` definition.
-  const gridGeometry = useMemo(() => {
-    const sq = pkg.snapSystems.find((s) => s.type === "square_grid");
-    const cellSize = sq?.type === "square_grid" ? sq.cellSize : 2.0;
-    const [ox, oz] = sq?.type === "square_grid" ? sq.origin : [0, 0];
+  const squareGrid = pkg.snapSystems.find((s) => s.type === "square_grid");
+  const nodeListSystems = pkg.snapSystems.filter(
+    (s): s is NodeListSnapDef => s.type === "node_list",
+  );
 
+  // Build square grid lines ONLY when the active package defines a `square_grid`.
+  const gridGeometry = useMemo(() => {
+    if (!squareGrid || squareGrid.type !== "square_grid") return null;
+
+    const cellSize = squareGrid.cellSize;
+    const [ox, oz] = squareGrid.origin;
     const halfCols = Math.floor((tableW - 2.4) / (2 * cellSize));
     const halfRows = Math.floor((tableD - 2.4) / (2 * cellSize));
     const minX = ox - (halfCols + 0.5) * cellSize;
@@ -136,15 +211,14 @@ export function DeskSurface() {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
     return geometry;
-  }, [pkg.snapSystems, tableW, tableD]);
+  }, [squareGrid, tableW, tableD]);
 
   useEffect(() => {
     return () => {
-      gridGeometry.dispose();
+      gridGeometry?.dispose();
     };
   }, [gridGeometry]);
 
-  const squareGrid = pkg.snapSystems.find((s) => s.type === "square_grid");
   const cellSize = squareGrid?.type === "square_grid" ? squareGrid.cellSize : 2.0;
 
   return (
@@ -163,22 +237,42 @@ export function DeskSurface() {
         }}
       >
         <planeGeometry args={[tableW, tableD]} />
-        <meshStandardMaterial
-          map={matTexture}
-          roughness={0.92}
-          metalness={0.02}
-        />
+        <meshStandardMaterial map={matTexture} roughness={0.92} metalness={0.02} />
       </mesh>
 
-      {/* Subtle square grid helper lines (strictly between BOARD_MAT and PIECE_SURFACE) */}
-      <lineSegments geometry={gridGeometry}>
-        <lineBasicMaterial color="#b7d3c2" transparent opacity={0.22} depthWrite={false} />
-      </lineSegments>
+      {/* Square grid helper lines (rendered only when package uses `square_grid`) */}
+      {gridGeometry && (
+        <lineSegments geometry={gridGeometry}>
+          <lineBasicMaterial color="#b7d3c2" transparent opacity={0.22} depthWrite={false} />
+        </lineSegments>
+      )}
+
+      {/* Node-list board spaces & connecting paths (rendered for Ludo, etc.) */}
+      {nodeListSystems.map((sys) => (
+        <NodeListOverlay key={sys.id} def={sys} />
+      ))}
 
       {/* Magnetic snap preview reticle on the table while dragging */}
       {draggingPieceId && snapPreview && (
         <group position={[snapPreview.x, 0, snapPreview.z]}>
-          {snapPreview.snapped ? (
+          {snapPreview.snapped && snapPreview.targetKind === "node" ? (
+            <mesh
+              rotation={[-Math.PI / 2, 0, 0]}
+              position={[0, LAYER_Y.SNAP_PREVIEW_RING, 0]}
+            >
+              <ringGeometry args={[0.42, 0.54, 28]} />
+              <meshBasicMaterial
+                color="#fbbf24"
+                transparent
+                opacity={0.92}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-2}
+                polygonOffsetUnits={-2}
+              />
+            </mesh>
+          ) : snapPreview.snapped ? (
             <>
               <mesh
                 rotation={[-Math.PI / 2, 0, 0]}

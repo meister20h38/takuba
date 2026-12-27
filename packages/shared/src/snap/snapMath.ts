@@ -1,4 +1,9 @@
-import type { SnapSystemDef, SnapTargetKind, SquareGridSnapDef } from "../types/package";
+import type {
+  NodeListSnapDef,
+  SnapSystemDef,
+  SnapTargetKind,
+  SquareGridSnapDef,
+} from "../types/package";
 
 export interface SnapResult {
   x: number;
@@ -8,6 +13,7 @@ export interface SnapResult {
   targetKind?: SnapTargetKind;
   rotationY?: number;
   gridCoord?: [number, number];
+  nodeId?: string;
 }
 
 export interface ComputeSnapOptions {
@@ -50,10 +56,46 @@ export function snapToSquareGrid(
   };
 }
 
+export function snapToNodeList(
+  x: number,
+  z: number,
+  def: NodeListSnapDef,
+): SnapResult & { distance: number } {
+  let nearestNode: NodeListSnapDef["nodes"][number] | null = null;
+  let minDistance = Number.POSITIVE_INFINITY;
+
+  for (const node of def.nodes) {
+    const distance = Math.hypot(x - node.x, z - node.z);
+    if (distance < minDistance) {
+      minDistance = distance;
+      nearestNode = node;
+    }
+  }
+
+  if (nearestNode && minDistance <= def.snapRadius) {
+    return {
+      x: nearestNode.x,
+      z: nearestNode.z,
+      snapped: true,
+      snapSystemId: def.id,
+      targetKind: "node",
+      nodeId: nearestNode.id,
+      distance: minDistance,
+    };
+  }
+
+  return {
+    x,
+    z,
+    snapped: false,
+    distance: minDistance,
+  };
+}
+
 /**
  * Compute nearest snap point on the XZ tabletop plane.
- * Phase 1 implements `square_grid`. When `bypassSnap` is true (e.g. Shift held),
- * returns the raw coordinates immediately without snapping.
+ * Supports `square_grid` (Phase 1) and `node_list` (Phase 2).
+ * When `bypassSnap` is true (e.g. Shift held), returns the raw coordinates immediately.
  */
 export function computeSnap(options: ComputeSnapOptions): SnapResult {
   const { x, z, snapSystems, allowedTargets, bypassSnap } = options;
@@ -73,8 +115,16 @@ export function computeSnap(options: ComputeSnapOptions): SnapResult {
       if (candidate.snapped && (best === null || candidate.distance < best.distance)) {
         best = candidate;
       }
+    } else if (system.type === "node_list") {
+      if (allowedTargets && allowedTargets.length > 0 && !allowedTargets.includes("node")) {
+        continue;
+      }
+      const candidate = snapToNodeList(x, z, system);
+      if (candidate.snapped && (best === null || candidate.distance < best.distance)) {
+        best = candidate;
+      }
     }
-    // `node_list` (Phase 2) and `hex_grid` (Phase 3) will be added in their respective phases.
+    // `hex_grid` will be added in Phase 3.
   }
 
   if (best) {

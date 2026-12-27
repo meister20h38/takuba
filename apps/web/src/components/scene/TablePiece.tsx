@@ -290,7 +290,27 @@ export function TablePiece({ piece, template }: TablePieceProps) {
     const group = groupRef.current;
     if (!group) return;
 
-    const baseY = LAYER_Y.PIECE_SURFACE + template.size[1] / 2;
+    // Pure visual surface elevation: if a pawn/meeple rests over a committed tile,
+    // stand cleanly on top of the tile's top surface instead of clipping into it.
+    let supportSurfaceOffset = 0;
+    if (template.kind !== "tile") {
+      const { pieces: allPieces, pkg } = useTableStore.getState();
+      for (const other of Object.values(allPieces)) {
+        if (other.id === piece.id || other.ghost !== null) continue;
+        const otherTpl = pkg.templates[other.templateId];
+        if (!otherTpl || otherTpl.kind !== "tile") continue;
+        const halfW = otherTpl.size[0] / 2;
+        const halfD = otherTpl.size[2] / 2;
+        if (
+          Math.abs(piece.position[0] - other.position[0]) <= halfW &&
+          Math.abs(piece.position[2] - other.position[2]) <= halfD
+        ) {
+          supportSurfaceOffset = Math.max(supportSurfaceOffset, otherTpl.size[1]);
+        }
+      }
+    }
+
+    const baseY = LAYER_Y.PIECE_SURFACE + supportSurfaceOffset + template.size[1] / 2;
     const targetY = isDragging
       ? baseY + LAYER_Y.DRAG_LIFT_OFFSET
       : isGhost

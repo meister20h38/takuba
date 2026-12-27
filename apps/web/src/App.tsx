@@ -1,6 +1,7 @@
 import { TableScene } from "./components/scene/TableScene";
 import { TopBar } from "./components/hud/TopBar";
 import { BottomHud } from "./components/hud/BottomHud";
+import { GameSwitcherModal } from "./components/hud/GameSwitcherModal";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 
 export function App() {
@@ -11,6 +12,7 @@ export function App() {
       <TableScene />
       <TopBar />
       <BottomHud />
+      <GameSwitcherModal />
     </main>
   );
 }

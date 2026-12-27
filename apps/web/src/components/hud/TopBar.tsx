@@ -8,18 +8,25 @@ export function TopBar() {
   const undoCount = useTableStore((s) => s.past.length);
   const unlockMode = useTableStore((s) => s.unlockMode);
   const altPressed = useTableStore((s) => s.modifiers.alt);
+  const diceCount = useTableStore((s) => s.diceCount);
+  const diceRolling = useTableStore((s) => s.diceRolling);
+  const diceValues = useTableStore((s) => s.diceValues);
+
   const undo = useTableStore((s) => s.undo);
   const redo = useTableStore((s) => s.redo);
   const toggleUnlockMode = useTableStore((s) => s.toggleUnlockMode);
   const requestCameraReset = useTableStore((s) => s.requestCameraReset);
-  const spawnGhostTile = useTableStore((s) => s.spawnGhostTile);
+  const setDiceCount = useTableStore((s) => s.setDiceCount);
+  const triggerDiceRoll = useTableStore((s) => s.triggerDiceRoll);
+  const setGameSwitcherOpen = useTableStore((s) => s.setGameSwitcherOpen);
 
   const isUnlockEffective = unlockMode || altPressed;
+  const diceSum = diceValues.reduce((acc, v) => acc + v, 0);
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between px-3 py-2.5">
-      {/* Left: Brand & Table Title */}
-      <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-stone-700/70 bg-stone-900/85 px-3 py-1.5 shadow-lg backdrop-blur-md">
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+      {/* Left: Brand, Active Game Name & Game Switcher */}
+      <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-stone-700/70 bg-stone-900/85 px-3 py-1.5 shadow-lg backdrop-blur-md">
         <img
           src={assetUrl("favicon.svg")}
           alt="Takuba"
@@ -28,9 +35,17 @@ export function TopBar() {
         <span className="text-sm font-semibold tracking-wide text-stone-100">
           {pkgName}
         </span>
+        <div className="mx-0.5 h-4 w-px bg-stone-700" />
+        <button
+          type="button"
+          onClick={() => setGameSwitcherOpen(true)}
+          className="rounded-lg bg-stone-800 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-stone-700"
+        >
+          ゲーム切替 ▾
+        </button>
       </div>
 
-      {/* Center / Right: Core Phase 1 Actions */}
+      {/* Right: Undo/Redo, Lock Override, Physical Dice Controls, Camera Reset */}
       <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-stone-700/70 bg-stone-900/85 p-1.5 shadow-lg backdrop-blur-md">
         <button
           type="button"
@@ -66,6 +81,54 @@ export function TopBar() {
           {isUnlockEffective ? "🔓 ロック解除中" : "🔒 ロック保護"}
         </button>
 
+        <div className="mx-0.5 h-4 w-px bg-stone-700" />
+
+        {/* Physical 3D Dice controls */}
+        <div className="flex items-center gap-1 rounded-lg bg-stone-800/80 p-0.5">
+          <button
+            type="button"
+            onClick={() => setDiceCount(1)}
+            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+              diceCount === 1
+                ? "bg-stone-600 text-white"
+                : "text-stone-400 hover:text-stone-200"
+            }`}
+          >
+            1D6
+          </button>
+          <button
+            type="button"
+            onClick={() => setDiceCount(2)}
+            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+              diceCount === 2
+                ? "bg-stone-600 text-white"
+                : "text-stone-400 hover:text-stone-200"
+            }`}
+          >
+            2D6
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={triggerDiceRoll}
+          className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 active:scale-95"
+        >
+          🎲 {diceRolling ? "振り直し" : "ダイスを振る"}
+        </button>
+
+        {(diceRolling || diceValues.length > 0) && (
+          <span className="rounded-lg border border-stone-600/80 bg-stone-800/90 px-2.5 py-1 text-xs font-semibold text-amber-300">
+            {diceRolling
+              ? "回転中..."
+              : diceValues.length === 1
+                ? `出目: ${diceValues[0]}`
+                : `出目: ${diceValues.join(" + ")} = ${diceSum}`}
+          </span>
+        )}
+
+        <div className="mx-0.5 h-4 w-px bg-stone-700" />
+
         <button
           type="button"
           onClick={requestCameraReset}
@@ -73,17 +136,6 @@ export function TopBar() {
           className="rounded-lg px-2.5 py-1 text-xs font-medium text-stone-200 transition hover:bg-stone-700/80"
         >
           ⌖ 視点リセット (V)
-        </button>
-
-        <div className="mx-0.5 h-4 w-px bg-stone-700" />
-
-        <button
-          type="button"
-          onClick={() => spawnGhostTile()}
-          title="新しいタイルを仮置き（ゴースト）状態で生成します"
-          className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 active:scale-95"
-        >
-          ＋ 新規タイルを仮置き
         </button>
       </div>
     </header>

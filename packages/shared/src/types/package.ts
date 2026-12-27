@@ -19,11 +19,21 @@ export type HexGridSnapDef = {
   snapRadius: number;
 };
 
+export interface SnapNodeDef {
+  id: string;
+  x: number;
+  z: number;
+  color?: string;
+  kind?: "track" | "start" | "home" | "goal" | "safe";
+}
+
 export type NodeListSnapDef = {
   id: string;
   type: "node_list";
-  nodes: Array<{ id: string; x: number; z: number }>;
+  nodes: SnapNodeDef[];
   snapRadius: number;
+  /** Optional ordered node ID sequences to draw connecting track guidelines */
+  paths?: string[][];
 };
 
 export type SnapSystemDef = SquareGridSnapDef | HexGridSnapDef | NodeListSnapDef;
@@ -48,12 +58,20 @@ export interface PieceTemplate {
   allowToggleVisibility?: boolean;
 }
 
+export type DeckDisplayMode = "stack" | "blind_tray";
+
 export interface DeckDef {
   id: string;
   label: string;
   position: Vec3;
   cardTemplateIds: string[];
   drawMode: "to_hand" | "as_ghost";
+  /** Visual presentation on the table. Defaults to "stack". */
+  displayMode?: DeckDisplayMode;
+  /** Inner dimensions [width, depth] of the tray when displayMode === "blind_tray". */
+  traySize?: [number, number];
+  /** Optional shared face-down texture for deck / tray tiles. */
+  backTexture?: string;
 }
 
 export interface SeatDef {
